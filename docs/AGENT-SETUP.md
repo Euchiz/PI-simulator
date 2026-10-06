@@ -178,6 +178,7 @@ lab task                                   # should list it
 lab task done 1 --note "verified"
 lab data check SOME-ACCESSION              # dedup gate: "NOT FOUND" is the correct answer here
 lab tool find anything                     # tool registry (empty is fine — it proves it works)
+lab lit list                               # literature registry (0 papers is fine)
 lab claim find anything                    # knowledge map: claims, aims, experiment cards
 lab ext                                    # external agents, if configured
 bash -n "$LAB_HOME/lab.env" && echo "config ok"

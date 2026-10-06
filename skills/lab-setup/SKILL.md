@@ -44,7 +44,7 @@ Report anything that fails; stay quiet about what passes.
 | deployed CLI matches source | `cd ~/PI-simulator && git fetch -q && git status -sb \| head -1`, then `for f in bin/*; do cmp -s "$f" ~/lab/bin/$(basename $f); done` | agents are running a stale `lab`; redeploy with `cp` |
 | scheduled work is running | `lab node status`, then `ls ~/lab/.host-cron/ \| grep "$(date +%F)"` | daily maintenance, the registries and the meeting cadence ride the **host job**, not cron — compute nodes have no crond. Today's stamps missing + host job down = nothing is refreshing. **Do NOT check `crontab` for maint entries — they were deliberately removed** |
 | external reviewers | `lab ext` | codex/agy down. Their keepalive is cron on a **login node**, so this cannot be fixed from the host job — it needs someone on a login node |
-| registries reachable | `lab claim find x >/dev/null; lab data list \| head -1; lab tool list \| head -1` | a DB is locked or corrupt |
+| registries reachable | `lab claim find x >/dev/null; lab data list \| head -1; lab tool list \| head -1; lab lit list \| head -1` | a DB is locked or corrupt |
 | card pointers resolve | `lab know maint 2>&1 \| grep -i 'card audit'` | a claim points at a card file that is gone |
 | approvals not stalled | `lab aim pending` | tree edits are waiting on Zac and nobody noticed |
 | backfill queue | `lab claim review --no-card` | holds-results with no card and no waiver |

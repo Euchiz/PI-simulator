@@ -189,6 +189,41 @@ else:
     except Exception as e:
         lines.append(f"  (task db unreadable: {type(e).__name__})")
 
+# --- literature registry: a file the registry points at must exist; a NEW wanted paper is a request ---
+lines.append("")
+lines.append("Literature (lab lit):")
+ldb = os.path.join(LAB, "literature.db")
+LIT_DIR = os.environ.get("LAB_LIT_DIR", os.path.join(LAB, "literature"))
+if not os.path.exists(ldb):
+    lines.append("  (no literature db yet)")
+else:
+    try:
+        import sqlite3
+        lc = sqlite3.connect(ldb); lc.row_factory = sqlite3.Row
+        rows = lc.execute("SELECT id, status, pdf, text, card, created, wanted_why, wanted_by FROM papers").fetchall()
+        lost = []
+        for r in rows:   # stat() only, never a walk
+            for c in ("pdf", "text", "card"):
+                if r[c]:
+                    pth = r[c] if os.path.isabs(r[c]) else os.path.join(LIT_DIR, r[c])
+                    if not os.path.exists(pth): lost.append(f"{r['id']} {c}")
+        wanted = [r for r in rows if r["status"] == "wanted"]
+        # Only NEW wanted papers are news: a standing WANTED list is Zac's backlog, and repeating it
+        # every morning is the kind of noise that gets a health check ignored.
+        def _age(ts):    # lab-lit stamps naive LOCAL time; aware-minus-naive would raise
+            d = parse_iso(ts)
+            return age_h(d.astimezone(timezone.utc) if d and d.tzinfo is None else d)
+        fresh = [r for r in wanted if (_age(r["created"]) or 1e9) <= 24]
+        lines.append(f"  {len(rows)} papers · {len(wanted)} wanted · {len(lost)} missing file(s)")
+        if lost:
+            flags.append(f"literature: {len(lost)} file(s) the registry points at are gone ({', '.join(lost[:4])}) — `lab lit audit`")
+        if fresh:
+            flags.append(f"literature: {len(fresh)} paper(s) newly WANTED — no open-access copy, an agent needs the PDF: "
+                         + "; ".join(f"{r['id']} ({(r['wanted_why'] or 'no reason given')[:50]})" for r in fresh[:4])
+                         + " — `lab lit list --wanted`, attach with `lab lit attach <id> <pdf>`")
+    except Exception as e:
+        lines.append(f"  (literature db unreadable: {type(e).__name__})")
+
 # --- external reviewers (codex, …): daemon liveness + error counters ---
 # Not project sessions, so they're absent from the registry — checked separately here.
 lines.append("")

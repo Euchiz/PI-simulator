@@ -1,0 +1,946 @@
+#!/usr/bin/env python3
+"""lab-lit — the lab literature registry. Every paper an agent cites, with its full text at hand.
+
+Invoked as `lab lit <cmd>` (the bash `lab` CLI execs this). SQLite at $LAB_HOME/literature.db;
+the files live under $LAB_LIT_DIR, one directory per paper:
+
+    <LAB_LIT_DIR>/<id>/paper.pdf   the paper            supp1-<name>.pdf   supplements
+                       paper.txt   its text (pdftotext; pages separated by form feeds)
+                       CARD.md     what it says, with page refs — written by an agent, checked later
+                       meta.json   the raw Crossref/OpenAlex record (provenance)
+
+The point is that "I know this paper" means the paper is HERE: an agent that thinks of a reference
+checks `lab lit find`, reads the card, and confirms a detail with `lab lit grep` against the text,
+instead of reciting it from memory. A paper we do not hold is registered as WANTED (metadata and
+abstract only) so Zac can drop the PDF in — the gap is visible rather than papered over.
+
+Same NFS-safe design as `lab data` / `lab tool`: writes take an flock mutex and use a rollback
+journal (NOT WAL); reads are live + FTS5. Paths of managed files are stored RELATIVE to
+$LAB_LIT_DIR, so the whole store can move with one `mv` and one lab.env line.
+"""
+import sqlite3, sys, os, re, json, fcntl, argparse, datetime, shutil, subprocess, unicodedata, html
+import urllib.request, urllib.parse, urllib.error, textwrap, time
+
+HOME = os.path.expanduser("~")
+LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
+DB   = os.path.join(LAB, "literature.db")
+LOCK = os.path.join(LAB, ".literature.lock")
+MD   = os.path.join(LAB, "LITERATURE.md")
+LIT  = os.environ.get("LAB_LIT_DIR", os.path.join(LAB, "literature"))
+UA   = "Mozilla/5.0 (X11; Linux x86_64) lab-lit/1.0"
+MAX_DOWNLOAD = 150 * 1024 * 1024
+MIN_TEXT = 2000          # fewer characters than this = a scanned PDF with no text layer
+TITLE_MATCH = 0.8        # share of title words that must appear in the PDF's first pages
+
+COLS = ["id","aliases","title","authors","year","venue","kind","doi","pmid","pmcid","arxiv","url",
+        "abstract","summary","tags","links","notes","status","pdf","text","supp","card","source",
+        "wanted_why","wanted_by","origin","verified","verified_how","verified_by","verified_at",
+        "added_by","updated_by","created","updated"]
+WRITE_COLS = ["aliases","title","authors","year","venue","kind","doi","pmid","pmcid","arxiv","url",
+              "abstract","summary","tags","links","notes"]
+FTS_COLS = ["id","aliases","keys","title","authors","year","venue","doi","tags","summary","abstract"]
+STOP = set("a an the of for and on in with to via from using by at is are as into its their our "
+           "toward towards based new novel study analysis".split())
+
+def now(): return datetime.datetime.now().isoformat(timespec="seconds")
+def pkey(s):
+    return re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:60]
+def ascii_fold(s):
+    return unicodedata.normalize("NFKD", s or "").encode("ascii","ignore").decode()
+def die(msg, code=1): print(f"lab lit: {msg}", file=sys.stderr); sys.exit(code)
+def note(msg): print(f"note: {msg}", file=sys.stderr)
+def lp(rel):                      # stored path -> absolute (managed files are relative to LIT)
+    if not rel: return ""
+    return rel if os.path.isabs(rel) else os.path.join(LIT, rel)
+
+def resolve_self():
+    jd  = os.environ.get("CLAUDE_JOB_DIR","")
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID","")
+    cands = [os.path.join(jd,"state.json") if jd else "",
+             os.path.join(os.path.dirname(jd),"state.json") if jd else "",
+             os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]
+    for c in cands:
+        if c and os.path.isfile(c):
+            try: return pkey(json.load(open(c)).get("name",""))
+            except Exception: pass
+    return pkey(os.environ.get("LAB_FROM",""))
+
+# ---------- storage ----------
+def connect():
+    con = sqlite3.connect(DB, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=DELETE")   # rollback journal — NFS-safe (no WAL/-shm mmap)
+    con.execute("PRAGMA busy_timeout=30000")
+    ensure_schema(con)
+    return con
+
+def ensure_schema(con):
+    con.execute(f"""CREATE TABLE IF NOT EXISTS papers(
+      id TEXT PRIMARY KEY, aliases TEXT, keys TEXT, title TEXT NOT NULL, authors TEXT, year INTEGER,
+      venue TEXT, kind TEXT, doi TEXT, pmid TEXT, pmcid TEXT, arxiv TEXT, url TEXT, abstract TEXT,
+      summary TEXT, tags TEXT, links TEXT, notes TEXT, status TEXT NOT NULL, pdf TEXT, text TEXT,
+      supp TEXT, card TEXT, source TEXT, wanted_why TEXT, wanted_by TEXT,
+      verified INTEGER DEFAULT 0, verified_how TEXT, verified_by TEXT, verified_at TEXT,
+      added_by TEXT, updated_by TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL)""")
+    if "origin" not in [r[1] for r in con.execute("PRAGMA table_info(papers)")]:
+        con.execute("ALTER TABLE papers ADD COLUMN origin TEXT")   # where --move took files from (symlinks live there)
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_papers_doi ON papers(doi) WHERE doi IS NOT NULL AND doi != ''")
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='papers_fts'").fetchone():
+        c = ",".join(FTS_COLS); n = ",".join("new."+x for x in FTS_COLS); o = ",".join("old."+x for x in FTS_COLS)
+        con.executescript(f"""
+        CREATE VIRTUAL TABLE papers_fts USING fts5({c}, content='papers', content_rowid='rowid');
+        CREATE TRIGGER papers_ai AFTER INSERT ON papers BEGIN
+          INSERT INTO papers_fts(rowid,{c}) VALUES (new.rowid,{n}); END;
+        CREATE TRIGGER papers_ad AFTER DELETE ON papers BEGIN
+          INSERT INTO papers_fts(papers_fts,rowid,{c}) VALUES ('delete',old.rowid,{o}); END;
+        CREATE TRIGGER papers_au AFTER UPDATE ON papers BEGIN
+          INSERT INTO papers_fts(papers_fts,rowid,{c}) VALUES ('delete',old.rowid,{o});
+          INSERT INTO papers_fts(rowid,{c}) VALUES (new.rowid,{n}); END;
+        INSERT INTO papers_fts(rowid,{c}) SELECT rowid,{c} FROM papers;""")
+    con.commit()
+
+class WriteLock:
+    def __enter__(self):
+        os.makedirs(LAB, exist_ok=True)
+        self.f = open(LOCK,"w"); fcntl.flock(self.f, fcntl.LOCK_EX); return self
+    def __exit__(self,*a):
+        fcntl.flock(self.f, fcntl.LOCK_UN); self.f.close()
+
+def get(con, ident):
+    """Resolve an id, a DOI, or an exact alias to a row."""
+    r = con.execute("SELECT * FROM papers WHERE id=?", (pkey(ident),)).fetchone()
+    if r: return r
+    d = norm_doi(ident)
+    if d.startswith("10."):
+        r = con.execute("SELECT * FROM papers WHERE doi=?", (d,)).fetchone()
+        if r: return r
+    sq = squash(ident)
+    for r in con.execute("SELECT * FROM papers WHERE aliases IS NOT NULL AND aliases != ''"):
+        if sq and sq in [squash(a) for a in r["aliases"].split(",")]: return r
+    return None
+
+def need(con, ident):
+    r = get(con, ident)
+    if not r: die(f"no paper '{ident}' — search with `lab lit find {ident}`", 3)
+    return r
+
+# ---------- search keys: "PORE-cupine", "porecupine" and "pore cupine" must all hit ----------
+def squash(s): return re.sub(r"[^a-z0-9]", "", ascii_fold(s).lower())
+def make_keys(aliases, title):
+    out = set()
+    for a in (aliases or "").split(","):
+        if a.strip(): out.add(squash(a))
+    for w in re.findall(r"[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)+", ascii_fold(title or "")):
+        out.add(squash(w))
+    return " ".join(sorted(x for x in out if x))
+
+# ---------- metadata ----------
+def norm_doi(s):
+    s = (s or "").strip()
+    s = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", s, flags=re.I)
+    return s.rstrip(".;,)]}>'\"").lower()
+
+def http_get(url, timeout=40, accept=None):
+    h = {"User-Agent": UA}
+    if accept: h["Accept"] = accept
+    req = urllib.request.Request(url, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read(MAX_DOWNLOAD + 1)
+        if len(data) > MAX_DOWNLOAD: raise IOError("download larger than cap")
+        return data, r.headers.get("Content-Type", "")
+
+def get_json(url):
+    try: return json.loads(http_get(url, accept="application/json")[0])
+    except Exception: return None
+
+def strip_tags(s): return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+def initials(given):
+    parts = re.split(r"[\s.\-]+", given or "")
+    return "".join(p[0].upper() for p in parts if p)
+
+def crossref(doi):
+    j = get_json("https://api.crossref.org/works/" + urllib.parse.quote(doi, safe="/"))
+    if not j or "message" not in j: return None
+    m = j["message"]
+    authors = []
+    for a in m.get("author", []):
+        if a.get("family"): authors.append(f"{a['family']} {initials(a.get('given',''))}".strip())
+        elif a.get("name"): authors.append(a["name"])
+    dp = ((m.get("issued") or m.get("published") or m.get("posted") or {}).get("date-parts") or [[None]])[0]
+    venue = (m.get("container-title") or [""])[0]
+    if not venue and m.get("institution"): venue = m["institution"][0].get("name", "")
+    preprint = m.get("type") == "posted-content" or m.get("subtype") == "preprint"
+    rel = m.get("relation") or {}
+    published_as = [x.get("id") for x in rel.get("is-preprint-of", []) if x.get("id-type") == "doi"]
+    return {"doi": norm_doi(m.get("DOI", doi)), "title": strip_tags(" ".join(m.get("title") or [])),
+            "authors": "; ".join(authors), "year": dp[0] if dp else None, "venue": strip_tags(venue or m.get("publisher", "")),
+            "abstract": strip_tags(m.get("abstract", "")), "kind": "preprint" if preprint else
+            ("review" if "review" in (m.get("type") or "") else "article"),
+            "published_as": published_as, "source": "crossref", "_raw": m}
+
+def from_openalex(w):
+    if not w or not w.get("title"): return None
+    authors = []
+    for a in w.get("authorships", []):
+        nm = (a.get("author") or {}).get("display_name", "")
+        if not nm: continue
+        bits = nm.split()
+        authors.append(f"{bits[-1]} {''.join(b[0] for b in bits[:-1])}".strip() if len(bits) > 1 else nm)
+    ab = ""
+    inv = w.get("abstract_inverted_index") or {}
+    if inv:
+        pos = sorted((p, word) for word, ps in inv.items() for p in ps)
+        ab = " ".join(word for _, word in pos)
+    ids = w.get("ids") or {}
+    src = ((w.get("primary_location") or {}).get("source") or {})
+    oa = []
+    for loc in [w.get("best_oa_location")] + list(w.get("locations") or []):
+        if loc and loc.get("pdf_url") and loc["pdf_url"] not in oa: oa.append(loc["pdf_url"])
+    arx = ""
+    if "arxiv" in (src.get("display_name") or "").lower():
+        m = re.search(r"arxiv\.org/abs/([\w.\-/]+)", json.dumps(w.get("locations") or []))
+        arx = m.group(1) if m else ""
+    return {"doi": norm_doi(w.get("doi") or ""), "title": strip_tags(w.get("title")),
+            "authors": "; ".join(authors), "year": w.get("publication_year"),
+            "venue": src.get("display_name") or "", "abstract": ab,
+            "kind": {"preprint": "preprint", "review": "review"}.get(w.get("type"), "article"),
+            "pmid": (ids.get("pmid") or "").rsplit("/", 1)[-1], "pmcid": (ids.get("pmcid") or "").rsplit("/", 1)[-1],
+            "arxiv": arx, "oa_urls": oa, "source": "openalex", "_raw": w}
+
+def openalex_doi(doi):
+    return from_openalex(get_json("https://api.openalex.org/works/doi:" + urllib.parse.quote(doi, safe="/")))
+
+def openalex_search(q, n=5):
+    j = get_json("https://api.openalex.org/works?per-page=%d&search=%s" % (n, urllib.parse.quote(q[:300])))
+    return [x for x in (from_openalex(w) for w in (j or {}).get("results", [])) if x]
+
+def europepmc_ids(doi):
+    """PMID/PMCID for EXACTLY this DOI. OpenAlex merges a preprint with its published version and can
+    hand back the preprint's PMID (RNAbpFlow's record carried its 2025 bioRxiv PMID), so ids come
+    from an exact-DOI match here, never from OpenAlex."""
+    j = get_json("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=lite&query="
+                 + urllib.parse.quote(f'DOI:"{doi}"'))
+    pmid = pmcid = ""
+    for r in ((j or {}).get("resultList") or {}).get("result") or []:   # a preprint has a PPR record AND,
+        if norm_doi(r.get("doi", "")) == norm_doi(doi):                  # if PubMed indexed it, a MED one —
+            pmid = pmid or r.get("pmid") or ""                           # merge them, don't stop at the first
+            pmcid = pmcid or r.get("pmcid") or ""
+    return pmid, pmcid
+
+def pmid_doi(pmid):
+    """The DOI PubMed records for a PMID (via Europe PMC), to vet a PMID from any other source."""
+    j = get_json("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=lite&query="
+                 + urllib.parse.quote(f"EXT_ID:{pmid} AND SRC:MED"))
+    hit = ((j or {}).get("resultList") or {}).get("result") or []
+    return norm_doi(hit[0].get("doi", "")) if hit else ""
+
+def resolve_doi(doi):
+    """Crossref for the bibliographic record; OpenAlex for OA links and a missing abstract;
+    Europe PMC (exact DOI) for PMID/PMCID."""
+    cr = crossref(doi)
+    oa = openalex_doi(doi)
+    if not cr and not oa: return None
+    meta = dict(cr or oa)
+    if oa:
+        for k in ("arxiv", "oa_urls"):
+            if oa.get(k): meta[k] = oa[k]
+        if not meta.get("abstract") and oa.get("abstract"): meta["abstract"] = oa["abstract"]
+    meta["pmid"], meta["pmcid"] = europepmc_ids(meta.get("doi") or doi)
+    if not meta["pmid"] and oa and oa.get("pmid") and pmid_doi(oa["pmid"]) == norm_doi(meta.get("doi") or doi):
+        meta["pmid"] = oa["pmid"]          # OpenAlex's PMID, accepted only once PubMed confirms the DOI
+    meta["_raw"] = {"crossref": (cr or {}).get("_raw"), "openalex": (oa or {}).get("_raw")}
+    return meta
+
+def tokens(s): return {w for w in re.findall(r"[a-z0-9]+", ascii_fold(s).lower()) if len(w) > 2 and w not in STOP}
+def title_match(title, text):
+    t = tokens(title)
+    return len(t & tokens(text)) / len(t) if len(t) >= 3 else 0.0
+
+def same_paper(title, doi, authors, head):
+    """Is this text (a PDF's first pages) THIS paper? Word overlap alone cannot say: papers in one
+    field share their vocabulary — Nano-DMS-MaP's first pages contain every word of PORE-cupine's
+    title. Accept only on identifying evidence: the DOI printed on it, the title as one continuous
+    phrase, or the title's words together with the first author's surname."""
+    h = INVISIBLE.sub("", unicodedata.normalize("NFKC", head or ""))
+    if doi and norm_doi(doi) in re.sub(r"\s+", "", h.lower()):
+        return True, "its DOI is printed on it"
+    st, sh = squash(title), squash(h)
+    if len(st) >= 20:
+        if st in sh: return True, "its title is printed on it"
+        k = int(len(st) * 0.8)
+        if st[:k] in sh or st[-k:] in sh: return True, "most of its title is printed on it"
+    fam = ascii_fold(first_author_family(authors or "")).lower()
+    if fam and title_match(title, h) >= TITLE_MATCH and re.search(r"\b" + re.escape(fam) + r"\b", ascii_fold(h).lower()):
+        return True, "its title words and first author's surname are on it"
+    return False, (f"neither its DOI nor its title is printed on it ({title_match(title, h):.0%} of the title's "
+                   f"words occur, which papers in the same field share)")
+
+def doi_candidates(text):
+    out = []
+    for c in re.findall(r"10\.\d{4,9}/[^\s\"<>]+", text):
+        c = norm_doi(c)
+        while c and c not in out:
+            out.append(c)
+            if "/" not in c.split("/", 1)[1]: break
+            c = c.rsplit("/", 1)[0]          # 10.1093/x/qzag052/8721573 -> 10.1093/x/qzag052
+    return out[:10]
+
+def identify_pdf(path, text_head):
+    """Find the record a PDF belongs to, and PROVE it by matching the title against the PDF text.
+    A wrong match is worse than none: a misfiled paper answers questions with the wrong paper."""
+    for d in doi_candidates(text_head):
+        meta = resolve_doi(d)
+        if meta and same_paper(meta["title"], meta.get("doi"), meta.get("authors"), text_head)[0]: return meta
+    probes = []
+    info = pdfinfo(path).get("Title", "")
+    if len(tokens(info)) >= 3 and not re.match(r"^(microsoft|untitled|\d+$)", info.lower()): probes.append(info)
+    probes.append(" ".join(text_head.split())[:250])
+    for q in probes:
+        for cand in openalex_search(q):
+            if same_paper(cand["title"], cand.get("doi"), cand.get("authors"), text_head)[0]:
+                return resolve_doi(cand["doi"]) or cand if cand.get("doi") else cand
+    return None
+
+# ---------- files ----------
+def pdfinfo(path):
+    try: out = subprocess.run(["pdfinfo", path], capture_output=True, text=True, timeout=60).stdout
+    except Exception: return {}
+    return dict((k.strip(), v.strip()) for k, _, v in (l.partition(":") for l in out.splitlines()) if v)
+
+def is_pdf(path):
+    with open(path, "rb") as f: return b"%PDF" in f.read(1024)
+
+def pdf_text(path, last_page=None):
+    cmd = ["pdftotext", "-enc", "UTF-8"] + (["-l", str(last_page)] if last_page else []) + [path, "-"]
+    try: return subprocess.run(cmd, capture_output=True, timeout=300).stdout.decode("utf-8", "replace")
+    except Exception: return ""
+
+def check_pdf(path):
+    if not os.path.isfile(path): die(f"no such file: {path}", 2)
+    if not is_pdf(path):
+        with open(path, "rb") as f: head = f.read(80)
+        die(f"{path} is not a PDF (it starts {head[:60]!r}). A blocked download saves the publisher's "
+            f"error or bot-check page under a .pdf name — fetch the real file.", 2)
+
+def place(src, dest, move):
+    """Copy (default) or move a file into the store. A move leaves a symlink at the old path,
+    so anything that referenced it keeps working."""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.copy2(src, dest)
+    if os.path.getsize(dest) != os.path.getsize(src): die(f"copy of {src} is incomplete — nothing moved", 1)
+    if move:
+        os.remove(src)
+        os.symlink(dest, src)
+
+def write_text(pdf_abs, txt_abs):
+    t = pdf_text(pdf_abs)
+    with open(txt_abs, "w") as f: f.write(t)
+    if len(t.strip()) < MIN_TEXT:
+        note(f"{os.path.basename(pdf_abs)} has almost no text layer ({len(t.strip())} chars) — a scanned PDF; "
+             f"`lab lit grep` cannot search it until it is OCR'd.")
+    return t
+
+def fetch_open_access(meta, pdir):
+    """Try to obtain the full text ourselves. Returns (pdf_rel, text_rel, how) or None."""
+    pid = os.path.basename(pdir)
+    d = meta.get("doi") or ""
+    # bioRxiv/medRxiv answer a scripted PDF request with a bot check and then rate-limit (429) the
+    # whole host, which also kills the XML route below — so never ask them for the PDF.
+    urls = [u for u in (meta.get("oa_urls") or []) if not re.search(r"(bio|med)rxiv\.org", u)]
+    if meta.get("arxiv"): urls.append(f"https://arxiv.org/pdf/{meta['arxiv']}")
+    os.makedirs(pdir, exist_ok=True)
+    tmp = os.path.join(pdir, ".download.pdf")
+    for u in urls[:5]:
+        try:
+            data, ctype = http_get(u, timeout=60)
+        except Exception:
+            continue
+        if b"%PDF" not in data[:1024]: continue          # a bot-check page, not the paper
+        with open(tmp, "wb") as f: f.write(data)
+        head = pdf_text(tmp, last_page=2)
+        if not same_paper(meta["title"], meta.get("doi"), meta.get("authors"), head)[0]:
+            os.remove(tmp); continue                       # a PDF, but not THIS paper
+        os.replace(tmp, os.path.join(pdir, "paper.pdf"))
+        write_text(os.path.join(pdir, "paper.pdf"), os.path.join(pdir, "paper.txt"))
+        return (f"{pid}/paper.pdf", f"{pid}/paper.txt", u)
+    # No PDF we can download: fall back to the publisher-neutral full-text XML. bioRxiv blocks
+    # scripted PDF downloads but its own API serves the JATS source; PMC's OA subset comes via Europe PMC.
+    xml_routes = []
+    for server in ("biorxiv", "medrxiv"):
+        if d.startswith("10.1101/") or d.startswith("10.64898/"):
+            j = get_json(f"https://api.biorxiv.org/details/{server}/{d}")
+            coll = (j or {}).get("collection") or []
+            if coll and coll[-1].get("jatsxml"):
+                xml_routes.append((coll[-1]["jatsxml"], f"{server} JATS full text (v{coll[-1].get('version', '?')})"))
+                break
+    if meta.get("pmcid"):
+        xml_routes.append((f"https://www.ebi.ac.uk/europepmc/webservices/rest/{meta['pmcid']}/fullTextXML",
+                           f"Europe PMC full text ({meta['pmcid']})"))
+    for url, how in xml_routes:
+        xml = ""
+        for attempt in (1, 2):
+            try: xml = http_get(url, timeout=60)[0].decode("utf-8", "replace"); break
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt == 1: time.sleep(8); continue   # rate-limited: one polite retry
+                break
+            except Exception: break
+        if not xml: continue
+        txt = jats_text(xml)
+        if len(txt) < MIN_TEXT or not same_paper(meta["title"], meta.get("doi"), meta.get("authors"), txt[:8000])[0]: continue
+        with open(os.path.join(pdir, "fulltext.xml"), "w") as f: f.write(xml)
+        with open(os.path.join(pdir, "paper.txt"), "w") as f: f.write(txt)
+        return (None, f"{pid}/paper.txt", how + " — text only: no PDF, so grep hits carry SECTION numbers, not pages")
+    return None
+
+def jats_text(xml):
+    """JATS XML -> plain text. Each top-level section becomes one 'page' (form feed), so `lab lit grep`
+    can still say where a hit is."""
+    xml = re.sub(r"<(mml:math|inline-formula|disp-formula)\b.*?</\1>", " [formula] ", xml, flags=re.S)
+    xml = re.sub(r"</sec>\s*<sec\b", "</sec>\f<sec", xml)
+    xml = re.sub(r"<(title|p|caption|label|ref|article-title|abstract)\b", r"\n<\1", xml)
+    txt = html.unescape(re.sub(r"<[^>]+>", "", xml))
+    txt = re.sub(r"[ \t]+", " ", txt)
+    return re.sub(r"\n\s*\n+", "\n\n", txt).strip()
+
+# ---------- the card ----------
+CARD_TMPL = """# {id} — {title}
+doi: {doi}   year: {year}   venue: {venue}
+status: DRAFT — not yet checked against the text      written-by: <session>   date: <ISO date>
+
+<!-- Fill every section from the TEXT (`lab lit text {id}` / `lab lit grep {id} '<pattern>'`), not
+     from memory. Every claim and every number carries a page ref like (p.4) — the PDF FILE's page,
+     as grep prints it, not the journal's printed page number. Quote numbers exactly as printed, but
+     beware: the text layer flattens superscripts (10^7 reads "107", 3' reads "30"), so check an
+     exponent against the PDF before copying it. Delete these comment lines when done. -->
+
+## In one line
+<!-- fill: what the paper shows, in one sentence -->
+
+## Main claims
+<!-- fill: 3-6 bullets, each with (p.N) -->
+
+## Method / design
+<!-- fill: chemistry, platform/kit, model, controls -->
+
+## Data & code
+<!-- fill: accessions (check them with `lab data check <acc>`), repos, tools -->
+
+## Relevance to us
+<!-- fill: which aims / claims / tools this bears on, and how we use it -->
+
+## Caveats
+<!-- fill: limitations they state + ones we see -->
+"""
+
+def card_state(r):
+    p = lp(r["card"])
+    if not r["card"] or not os.path.isfile(p): return "none"
+    body = open(p).read()
+    if "<!-- fill" in body: return "unfilled"
+    return "checked" if r["verified"] else "draft"
+
+def scaffold_card(r):
+    p = os.path.join(LIT, r["id"], "CARD.md")
+    if not os.path.exists(p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(CARD_TMPL.format(id=r["id"], title=r["title"], doi=r["doi"] or "-", year=r["year"] or "?",
+                                     venue=r["venue"] or "?"))
+    return f"{r['id']}/CARD.md"
+
+# ---------- reads ----------
+def first_author(r): return ((r["authors"] or "").split(";")[0].split() or ["?"])[0]
+
+def headline(r):
+    al = f" · {r['aliases']}" if r["aliases"] else ""
+    return f"{r['id']:<26} {first_author(r)} {r['year'] or '?'} · {(r['venue'] or '?')[:28]}{al}"
+
+def state_tag(r):
+    if r["status"] == "wanted": return "WANTED"
+    return "pdf" if r["pdf"] else "text"
+
+def fts(con, q, mode="all"):
+    """mode='all': every word must match (a phrase like "one-class SVM" must not hit every abstract
+    containing "one"); mode='any': any word, the last resort."""
+    words = [t for t in re.findall(r"[A-Za-z0-9]+", ascii_fold(q)) if t.lower() not in STOP]
+    sq = squash(q)
+    if not words and not sq: return []
+    joiner = " AND " if mode == "all" else " OR "
+    expr = joiner.join('"%s"' % t for t in dict.fromkeys(words)) if words else ""
+    if sq and len(sq) >= 4 and (len(words) > 1 or not words):
+        expr = f'({expr}) OR "{sq}"' if expr else f'"{sq}"'    # "porecupine" also finds "PORE-cupine"
+    try:
+        return con.execute("SELECT p.* FROM papers_fts f JOIN papers p ON p.rowid=f.rowid "
+                           "WHERE papers_fts MATCH ? ORDER BY rank", (expr,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+def unit(r): return "p." if r["pdf"] else "§"   # text-only papers split by section, not page
+
+def pages_of(r, which="paper"):
+    path = lp(r["text"]) if which == "paper" else which
+    if not path or not os.path.isfile(path): return None
+    return open(path, encoding="utf-8", errors="replace").read().split("\f")
+
+def search_pages(pages, rx, width):
+    hits = []
+    for i, pg in enumerate(pages, 1):
+        flat = re.sub(r"-\n(?=[a-z])", "", pg)               # re-join words hyphenated across lines
+        # NFKC turns ligatures (ﬁ, ﬂ) back into letters; zero-width characters and soft hyphens hide
+        # words from a pattern (a repo URL in one paper only matched "Kleis", never "KleistLab")
+        flat = INVISIBLE.sub("", unicodedata.normalize("NFKC", flat))
+        flat = re.sub(r"\s+", " ", flat)
+        for m in rx.finditer(flat):
+            a, b = max(0, m.start() - width), min(len(flat), m.end() + width)
+            hits.append((i, ("…" if a else "") + flat[a:m.start()] + "«" + m.group(0) + "»" + flat[m.end():b] + ("…" if b < len(flat) else "")))
+    return hits
+
+INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
+
+def compile_rx(pat):
+    try: return re.compile(pat, re.I)
+    except re.error: return re.compile(re.escape(pat), re.I)
+
+def fulltext_scan(con, pat, limit_per=2, width=120):
+    rx = compile_rx(pat); out = []
+    for r in con.execute("SELECT * FROM papers WHERE text IS NOT NULL AND text != '' ORDER BY id"):
+        pages = pages_of(r)
+        if not pages: continue
+        hits = search_pages(pages, rx, width)
+        if hits: out.append((r, hits))
+    out.sort(key=lambda x: -len(x[1]))
+    return out
+
+def cmd_find(a):
+    con = connect()
+    rows = [] if a.text else fts(con, a.query, "all")
+    if len(rows) > 12: print(f"({len(rows)} papers match — showing 12; narrow the query)")
+    for r in rows[:12]:
+        cs = card_state(r)
+        print(f"[{state_tag(r)}] {headline(r)}")
+        print(f"      {r['title'][:110]}")
+        if r["summary"]: print(f"      ▸ {r['summary'][:150]}")
+        if r["status"] == "wanted":
+            print(f"      WANTED — we do not hold the text; abstract only (`lab lit show {r['id']}`).")
+        else:
+            print(f"      card: {cs:<8}  check a detail: lab lit grep {r['id']} '<pattern>'")
+    if rows:
+        print(f"(matched on title/alias/author/abstract — for every paper whose TEXT mentions it: lab lit find --text '{a.query}')")
+        return
+    hits = fulltext_scan(con, a.query)
+    loose = [] if (hits or a.text) else fts(con, a.query, "any")
+    if loose:
+        print(f"(no paper matches all of '{a.query}', and no text contains it — papers matching ANY word:)")
+        for r in loose[:8]: print(f"[{state_tag(r)}] {headline(r)}\n      {r['title'][:110]}")
+        return
+    if hits:
+        if not a.text: print(f"(no paper is titled/aliased '{a.query}' — these papers MENTION it in their text:)")
+        for r, hs in hits[:12]:
+            print(f"[{state_tag(r)}] {headline(r)}   {len(hs)} hit(s)")
+            for pg, snip in hs[:2]: print(f"      {unit(r)}{pg}: {snip}")
+        return
+    print(f"no paper matches '{a.query}'. If you are thinking of a specific paper, register it so it is HERE:\n"
+          f"  lab lit add <doi>          (fetches the record and, when open access, the full text)\n"
+          f"  lab lit add --pdf <file>   (a PDF you already have; identified from its own text)")
+    sys.exit(1)
+
+def cmd_show(a):
+    con = connect(); r = need(con, a.id)
+    print(f"{r['id']}  [{state_tag(r)}]")
+    print(f"  {r['title']}")
+    print(f"  {r['authors'] or '?'}")
+    print(f"  {r['venue'] or '?'} {r['year'] or ''}" + (f" · {r['kind']}" if r['kind'] else ""))
+    for c in ("doi","pmid","pmcid","arxiv","url","aliases","tags","links","notes"):
+        if r[c]: print(f"  {c:<8}: {r[c]}")
+    if r["status"] == "wanted":
+        print(f"  WANTED  : no full text held" + (f" — wanted by {r['wanted_by']}: {r['wanted_why']}" if r["wanted_why"] else ""))
+        print(f"            attach it with: lab lit attach {r['id']} <pdf>")
+    else:
+        if r["pdf"]:  print(f"  pdf     : {lp(r['pdf'])}")
+        if r["text"]: print(f"  text    : {lp(r['text'])}   (grep it: lab lit grep {r['id']} '<pattern>')")
+        for s in [x for x in (r["supp"] or "").split(";") if x.strip()]:
+            print(f"  supp    : {lp(s.strip())}")
+    cs = card_state(r)
+    vt = f" — checked by {r['verified_by']} {(r['verified_at'] or '')[:10]}: {r['verified_how']}" if r["verified"] else ""
+    print(f"  card    : {lp(r['card']) if r['card'] else '-'}  ({cs}{vt})")
+    if cs in ("draft", "checked"):
+        print("\n" + open(lp(r["card"])).read().rstrip())
+    else:
+        if r["summary"]: print(f"\n  summary: {r['summary']}")
+        if r["abstract"]: print("\n  abstract:\n" + textwrap.fill(r["abstract"], 100, initial_indent="    ", subsequent_indent="    "))
+
+def cmd_grep(a):
+    con = connect(); rx = compile_rx(a.pattern)
+    if a.all:
+        for r, hs in fulltext_scan(con, a.pattern, width=a.width):
+            print(f"== {r['id']}  ({len(hs)} hit(s))")
+            for pg, snip in hs[:a.max]: print(f"  {unit(r)}{pg}: {snip}")
+        return
+    r = need(con, a.id)
+    if r["status"] == "wanted": die(f"'{r['id']}' is WANTED — we hold only its abstract, not its text.", 4)
+    files = [("paper", lp(r["text"]))]
+    for s in [x.strip() for x in (r["supp"] or "").split(";") if x.strip()]:
+        t = os.path.splitext(lp(s))[0] + ".txt"
+        if os.path.isfile(t): files.append((os.path.basename(s), t))
+    total = 0
+    for label, path in files:
+        pages = pages_of(r, "paper" if label == "paper" else path)
+        if not pages: continue
+        hs = search_pages(pages, rx, a.width)
+        for pg, snip in hs[:a.max]:
+            print(f"{'' if label == 'paper' else label + ' '}{unit(r) if label == 'paper' else 'p.'}{pg}: {snip}")
+        if len(hs) > a.max: print(f"  … {len(hs) - a.max} more in {label} (raise --max)")
+        total += len(hs)
+    if not total:
+        print(f"no match for '{a.pattern}' in {r['id']}'s text — so the paper does not SAY it in those words. "
+              f"Try a synonym before concluding it is absent.")
+        sys.exit(1)
+
+def parse_pages(spec, n):
+    if not spec: return list(range(1, n + 1))
+    out = []
+    for part in spec.split(","):
+        lo, _, hi = part.partition("-")
+        lo = int(lo); hi = int(hi) if hi else lo
+        out.extend(range(lo, min(hi, n) + 1))
+    return out
+
+def cmd_text(a):
+    con = connect(); r = need(con, a.id)
+    if r["status"] == "wanted": die(f"'{r['id']}' is WANTED — no text held.", 4)
+    path = lp(r["text"])
+    if a.supp:
+        supp = [x.strip() for x in (r["supp"] or "").split(";") if x.strip()]
+        if a.supp > len(supp): die(f"'{r['id']}' has {len(supp)} supplement(s)", 2)
+        path = os.path.splitext(lp(supp[a.supp - 1]))[0] + ".txt"
+    pages = pages_of(r, path if a.supp else "paper")
+    if pages is None: die(f"no text file for '{r['id']}' at {path}", 3)
+    if len(pages) > 1 and not pages[-1].strip(): pages = pages[:-1]
+    for i in parse_pages(a.pages, len(pages)):
+        print(f"===== {r['id']} {unit(r) if not a.supp else 'p.'}{i}/{len(pages)} =====")
+        print(pages[i - 1].rstrip())
+
+def cmd_list(a):
+    con = connect()
+    sql = "SELECT * FROM papers"; where = []; args = []
+    if a.wanted: where.append("status='wanted'")
+    if a.tag: where.append("lower(tags) LIKE ?"); args.append(f"%{a.tag.lower()}%")
+    if a.kind: where.append("lower(kind)=?"); args.append(a.kind.lower())
+    if where: sql += " WHERE " + " AND ".join(where)
+    rows = con.execute(sql + " ORDER BY year DESC, id", args).fetchall()
+    if a.no_card: rows = [r for r in rows if r["status"] != "wanted" and card_state(r) in ("none", "unfilled")]
+    print(f"{len(rows)} paper(s):")
+    for r in rows:
+        print(f"[{state_tag(r):<6}] {headline(r)}  card:{card_state(r)}")
+        if a.wanted and r["wanted_why"]: print(f"          why: {r['wanted_why']}  (by {r['wanted_by']})")
+
+# ---------- writes ----------
+def make_id(con, meta, alias):
+    fam = squash(first_author_family(meta.get("authors", ""))) or "anon"
+    year = str(meta.get("year") or "nd")
+    # first title word, keeping hyphenated names whole: "Nano-DMS-MaP allows…" -> nanodmsmap, not "nano"
+    word = squash(alias) if alias else next((squash(w) for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*",
+                                              ascii_fold(meta.get("title","")).lower())
+                                              if w not in STOP and len(squash(w)) > 2), "paper")
+    base = (fam + year + word)[:40]; cand = base
+    for suf in "bcdefghij":
+        if not con.execute("SELECT 1 FROM papers WHERE id=?", (cand,)).fetchone(): return cand
+        cand = base + suf
+    die("could not make a unique id — pass --id", 2)
+
+def first_author_family(authors): return (authors.split(";")[0].strip().rsplit(" ", 1)[0] if authors else "")
+
+def cmd_add(a):
+    who = a.by or resolve_self() or "unknown"
+    meta = None; text_head = ""
+    if a.pdf:
+        check_pdf(a.pdf)
+        text_head = pdf_text(a.pdf, last_page=2)
+    if a.ref:
+        ref = a.ref.strip()
+        if re.match(r"^\d{5,9}$", ref):                       # a bare PMID
+            j = get_json(f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&query=EXT_ID:{ref}%20AND%20SRC:MED")
+            hit = ((j or {}).get("resultList") or {}).get("result") or []
+            if not hit or not hit[0].get("doi"): die(f"PMID {ref}: no DOI found — pass the DOI instead", 3)
+            ref = hit[0]["doi"]
+        m = re.match(r"^(?:arxiv:|https?://arxiv\.org/abs/)?(\d{4}\.\d{4,5})(v\d+)?$", ref, re.I)
+        if m: ref = "10.48550/arxiv." + m.group(1)
+        meta = resolve_doi(norm_doi(ref))
+        if not meta: die(f"no record found for '{a.ref}' (Crossref + OpenAlex). Check the DOI, or register "
+                         f"by hand: lab lit add --title … --authors … --year … [--pdf …]", 3)
+        if a.pdf:
+            ok, why = same_paper(meta["title"], meta.get("doi"), meta.get("authors"), text_head)
+            if not ok and not a.force:
+                die(f"the PDF does not look like this paper: {why}.\n  record: {meta['title']}\n  Wrong file? (A PDF "
+                    f"named after one paper often holds another, or a supplement.) Override with --force only if you are sure.", 2)
+    elif a.pdf and not a.title:
+        meta = identify_pdf(a.pdf, text_head)
+        if not meta: die(f"could not identify {a.pdf} from its own text. Pass the DOI: lab lit add <doi> --pdf {a.pdf}"
+                         f"   (or --title/--authors/--year for something without one)", 3)
+    elif a.title:
+        meta = {"title": a.title, "authors": a.authors or "", "year": a.year, "venue": a.venue or "",
+                "kind": a.kind or "article", "source": "manual"}
+    else:
+        die("give a DOI / PMID / arXiv id, or --pdf <file>, or --title for a manual record", 2)
+    for k in ("title", "authors", "year", "venue", "kind"):          # explicit flags win over fetched ones
+        if getattr(a, k, None): meta[k] = getattr(a, k)
+    alias0 = (a.aliases or "").split(",")[0].strip()
+    with WriteLock():
+        con = connect()
+        if meta.get("doi"):
+            ex = con.execute("SELECT id, status FROM papers WHERE doi=?", (meta["doi"],)).fetchone()
+            if ex:
+                hint = f"lab lit attach {ex['id']} <pdf>" if ex["status"] == "wanted" else f"lab lit update {ex['id']} …"
+                die(f"already registered as '{ex['id']}' ({ex['status']}). Use: {hint}", 4)
+        pid = pkey(a.id) if a.id else make_id(con, meta, alias0)
+        if con.execute("SELECT 1 FROM papers WHERE id=?", (pid,)).fetchone(): die(f"id '{pid}' is taken", 4)
+        pdir = os.path.join(LIT, pid)
+        if os.path.exists(pdir) and os.listdir(pdir): die(f"{pdir} already exists and is not empty", 4)
+        os.makedirs(pdir, exist_ok=True)
+        pdf_rel = txt_rel = None; how = ""
+        origin = []
+        if a.pdf:
+            if a.move: origin.append(f"{os.path.abspath(a.pdf)} -> {pid}/paper.pdf")
+            place(a.pdf, os.path.join(pdir, "paper.pdf"), a.move)
+            write_text(os.path.join(pdir, "paper.pdf"), os.path.join(pdir, "paper.txt"))
+            pdf_rel, txt_rel, how = f"{pid}/paper.pdf", f"{pid}/paper.txt", "supplied PDF"
+        elif not a.no_fetch and meta.get("source") != "manual":
+            got = fetch_open_access(meta, pdir)
+            if got: pdf_rel, txt_rel, how = got
+        supp = []
+        for i, s in enumerate(a.supp or [], 1):
+            supp.append(attach_supp(pdir, pid, s, i, a.move))
+            if a.move: origin.append(f"{os.path.abspath(s)} -> {supp[-1]}")
+        raw = meta.pop("_raw", None)
+        if raw:
+            with open(os.path.join(pdir, "meta.json"), "w") as f: json.dump(raw, f, indent=1, default=str)
+        status = "have" if txt_rel else "wanted"
+        t = now()
+        row = {"id": pid, "aliases": a.aliases, "keys": make_keys(a.aliases, meta.get("title")),
+               "title": meta.get("title"), "authors": meta.get("authors"), "year": meta.get("year"),
+               "venue": meta.get("venue"), "kind": meta.get("kind"), "doi": meta.get("doi") or None,
+               "pmid": meta.get("pmid") or None, "pmcid": meta.get("pmcid") or None,
+               "arxiv": meta.get("arxiv") or None, "url": a.url, "abstract": meta.get("abstract"),
+               "summary": a.summary, "tags": a.tags, "links": a.links, "notes": a.notes,
+               "status": status, "pdf": pdf_rel, "text": txt_rel, "supp": "; ".join(supp) or None,
+               "card": None, "source": meta.get("source"), "origin": "\n".join(origin) or None,
+               "wanted_why": a.why if status == "wanted" else None, "wanted_by": who if status == "wanted" else None,
+               "verified": 0, "added_by": who, "updated_by": who, "created": t, "updated": t}
+        if meta.get("published_as"):
+            row["notes"] = ((row["notes"] + " · ") if row["notes"] else "") + "preprint of " + ", ".join(meta["published_as"])
+        if status == "have":
+            row["card"] = scaffold_card(row)
+        cols = [c for c in row]
+        con.execute(f"INSERT INTO papers ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [row[c] for c in cols])
+        con.commit()
+    print(f"lab lit: added '{pid}'  ({first_author(row)} {row['year']} · {row['title'][:70]})")
+    if status == "have":
+        print(f"  full text: {how}")
+        print(f"  next: write its card from the text → {lp(row['card'])}")
+    else:
+        print(f"  WANTED — no open-access copy reachable from here. It is registered with its abstract; "
+              f"Zac (or anyone with access) attaches the PDF with: lab lit attach {pid} <pdf>")
+    if meta.get("published_as"):
+        print(f"  note: this is a PREPRINT; the published version is {', '.join(meta['published_as'])}")
+
+def attach_supp(pdir, pid, src, i, move):
+    if not os.path.isfile(src): die(f"no such file: {src}", 2)
+    name = f"supp{i}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(src))
+    while os.path.exists(os.path.join(pdir, name)):
+        i += 1; name = f"supp{i}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(src))
+    dest = os.path.join(pdir, name)
+    place(src, dest, move)
+    if is_pdf(dest): write_text(dest, os.path.splitext(dest)[0] + ".txt")
+    return f"{pid}/{name}"
+
+def cmd_attach(a):
+    who = a.by or resolve_self() or "unknown"
+    with WriteLock():
+        con = connect(); r = need(con, a.id)
+        pdir = os.path.join(LIT, r["id"]); os.makedirs(pdir, exist_ok=True)
+        if a.supp:
+            supp = [x.strip() for x in (r["supp"] or "").split(";") if x.strip()]
+            supp.append(attach_supp(pdir, r["id"], a.file, len(supp) + 1, a.move))
+            con.execute("UPDATE papers SET supp=?, updated_by=?, updated=? WHERE id=?",
+                        ("; ".join(supp), who, now(), r["id"])); con.commit()
+            print(f"lab lit: attached supplement to '{r['id']}': {supp[-1]}")
+            return
+        check_pdf(a.file)
+        ok, why = same_paper(r["title"], r["doi"], r["authors"], pdf_text(a.file, last_page=2))
+        if not ok and not a.force:
+            die(f"the PDF does not look like '{r['id']}': {why}. Wrong file? --force to override.", 2)
+        if r["pdf"] and not a.replace:
+            die(f"'{r['id']}' already has a PDF ({lp(r['pdf'])}); pass --replace to swap it, or --supp for a supplement", 4)
+        place(a.file, os.path.join(pdir, "paper.pdf"), a.move)
+        write_text(os.path.join(pdir, "paper.pdf"), os.path.join(pdir, "paper.txt"))
+        card = r["card"] or scaffold_card(r)
+        con.execute("UPDATE papers SET status='have', pdf=?, text=?, card=?, updated_by=?, updated=? WHERE id=?",
+                    (f"{r['id']}/paper.pdf", f"{r['id']}/paper.txt", card, who, now(), r["id"])); con.commit()
+    print(f"lab lit: '{r['id']}' now has its full text  →  card to write: {lp(card)}")
+
+def cmd_update(a):
+    who = a.by or resolve_self() or "unknown"
+    sets = {c: getattr(a, c) for c in WRITE_COLS if getattr(a, c, None) is not None}
+    if a.verified:
+        if not a.verified_how: die("--verified needs --verified-how '<what you checked the card against>'", 2)
+        sets.update(verified=1, verified_how=a.verified_how, verified_by=who, verified_at=now())
+    if not sets: die("nothing to update — pass at least one field", 2)
+    with WriteLock():
+        con = connect(); r = need(con, a.id)
+        if a.verified and card_state(r) in ("none", "unfilled"):
+            die(f"'{r['id']}' has no filled card to verify", 2)
+        if "doi" in sets: sets["doi"] = norm_doi(sets["doi"]) or None
+        if "aliases" in sets or "title" in sets:
+            sets["keys"] = make_keys(sets.get("aliases", r["aliases"]), sets.get("title", r["title"]))
+        sets["updated_by"] = who; sets["updated"] = now()
+        con.execute(f"UPDATE papers SET {','.join(k + '=?' for k in sets)} WHERE id=?", list(sets.values()) + [r["id"]])
+        con.commit()
+    print(f"lab lit: updated '{r['id']}'  (by {who})")
+
+def cmd_card(a):
+    con = connect(); r = need(con, a.id)
+    if r["status"] == "wanted": die(f"'{r['id']}' is WANTED — attach the PDF first; a card written without the text is memory", 4)
+    if not r["card"]:
+        with WriteLock():
+            c2 = connect(); rel = scaffold_card(r)
+            c2.execute("UPDATE papers SET card=? WHERE id=?", (rel, r["id"])); c2.commit()
+        r = need(connect(), a.id)
+    st = card_state(r)
+    print(f"{lp(r['card'])}   ({st})")
+    if st == "unfilled":
+        print(f"  Fill it from the text: lab lit text {r['id']} --pages 1-3 · lab lit grep {r['id']} '<pattern>'.\n"
+              f"  Every claim and number gets a (p.N) ref. Then set the one-liner:\n"
+              f"  lab lit update {r['id']} --summary '<one line>'")
+    elif st == "draft":
+        print(f"  Written but not checked. Someone other than the writer verifies the page refs, then:\n"
+              f"  lab lit update {r['id']} --verified --verified-how '<what you checked>'")
+
+def cmd_rename(a):
+    """Fix a bad id early (before anything cites it). Moves the paper's directory, rewrites the stored
+    paths, and re-points the symlinks that `--move` left at the files' old locations."""
+    who = a.by or resolve_self() or "unknown"
+    new = pkey(a.new)
+    with WriteLock():
+        con = connect(); r = need(con, a.old); old = r["id"]
+        if con.execute("SELECT 1 FROM papers WHERE id=?", (new,)).fetchone(): die(f"id '{new}' is taken", 4)
+        if os.path.exists(os.path.join(LIT, new)): die(f"{os.path.join(LIT, new)} already exists", 4)
+        if os.path.isdir(os.path.join(LIT, old)): os.rename(os.path.join(LIT, old), os.path.join(LIT, new))
+        fix = lambda v: re.sub(rf"(^|; |-> ){re.escape(old)}/", rf"\g<1>{new}/", v, flags=re.M) if v else v
+        sets = {c: fix(r[c]) for c in ("pdf", "text", "card", "supp", "origin")}
+        repointed = []
+        for line in (sets["origin"] or "").splitlines():
+            src, _, dest = line.partition(" -> ")
+            if os.path.islink(src):
+                os.remove(src); os.symlink(lp(dest), src); repointed.append(src)
+        cp = lp(sets["card"]) if sets["card"] else ""
+        if cp and os.path.isfile(cp):
+            body = open(cp).read()
+            with open(cp, "w") as f: f.write(body.replace(old, new))
+        sets.update(id=new, updated_by=who, updated=now())
+        con.execute(f"UPDATE papers SET {','.join(k + '=?' for k in sets)} WHERE id=?", list(sets.values()) + [old])
+        con.commit()
+    print(f"lab lit: renamed '{old}' -> '{new}'" + (f"; re-pointed {len(repointed)} symlink(s)" if repointed else ""))
+
+# ---------- snapshot / maintenance ----------
+def cmd_render(a):
+    con = connect(); rows = con.execute("SELECT * FROM papers ORDER BY year DESC, id").fetchall()
+    with open(MD, "w") as f:
+        f.write("# Lab literature — human-readable snapshot\n\n")
+        f.write(f"_Generated {now()} · {len(rows)} papers · **for reading only** — query live with "
+                f"`lab lit find/show/grep`._\n\n| id | first author | year | venue | title | aliases | text | card |\n"
+                "|---|---|---|---|---|---|---|---|\n")
+        for r in rows:
+            f.write("| " + " | ".join(str(x or "").replace("|", "\\|") for x in [
+                r["id"], first_author(r), r["year"], r["venue"], r["title"], r["aliases"], state_tag(r), card_state(r)]) + " |\n")
+    print(f"lab lit: wrote {MD} ({len(rows)} rows)")
+
+def cmd_audit(a):
+    con = connect(); rows = con.execute("SELECT * FROM papers").fetchall()
+    missing = []
+    for r in rows:
+        for c in ("pdf", "text", "card"):
+            if r[c] and not os.path.exists(lp(r[c])): missing.append((r["id"], c, lp(r[c])))
+    wanted = [r for r in rows if r["status"] == "wanted"]
+    nocard = [r for r in rows if r["status"] != "wanted" and card_state(r) in ("none", "unfilled")]
+    draft  = [r for r in rows if card_state(r) == "draft"]
+    print(f"audit: {len(rows)} papers · {len(missing)} MISSING files · {len(wanted)} wanted · "
+          f"{len(nocard)} without a card · {len(draft)} cards unchecked")
+    for pid, c, p in missing: print(f"  MISSING  {pid:<26} {c}: {p}")
+    for r in wanted: print(f"  wanted   {r['id']:<26} {(r['wanted_why'] or '')[:60]}  (by {r['wanted_by']})")
+    for r in nocard: print(f"  no-card  {r['id']}")
+    sys.exit(2 if missing else 0)
+
+def cmd_maint(a):
+    print(f"=== lab lit maint {datetime.datetime.now():%F %T} ===")
+    cmd_render(a)
+    try: cmd_audit(a)
+    except SystemExit as e:
+        if e.code not in (0, 2): raise
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="lab lit", description="Lab literature registry — papers with their full text at hand.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("find", help="find a paper by alias/title/author/year/topic; falls back to the full texts")
+    s.add_argument("query"); s.add_argument("--text", action="store_true", help="search inside the full texts only")
+    s.set_defaults(fn=cmd_find)
+    s = sub.add_parser("show", help="record + card (or abstract)"); s.add_argument("id"); s.set_defaults(fn=cmd_show)
+    s = sub.add_parser("grep", help="check a detail against a paper's text; hits come with page numbers")
+    s.add_argument("id", nargs="?"); s.add_argument("pattern", nargs="?")
+    s.add_argument("--all", action="store_true", help="search every paper (then give only the pattern)")
+    s.add_argument("--width", type=int, default=200, help="characters of context each side (default 200)")
+    s.add_argument("--max", type=int, default=8, help="hits shown per file (default 8)")
+    s.set_defaults(fn=cmd_grep)
+    s = sub.add_parser("text", help="print a paper's text by page"); s.add_argument("id")
+    s.add_argument("--pages", help="e.g. 3 or 2-5 or 1,4-6"); s.add_argument("--supp", type=int, help="supplement number")
+    s.set_defaults(fn=cmd_text)
+    s = sub.add_parser("list", help="list papers"); s.add_argument("--wanted", action="store_true")
+    s.add_argument("--no-card", action="store_true"); s.add_argument("--tag"); s.add_argument("--kind")
+    s.set_defaults(fn=cmd_list)
+    s = sub.add_parser("add", help="register a paper from a DOI/PMID/arXiv id and/or a PDF",
+                       epilog="With only a DOI, the full text is fetched when open access; otherwise the paper is "
+                              "registered as WANTED (abstract only) for Zac to attach. With only --pdf, the paper is "
+                              "identified from its own text and the match is checked against its title.")
+    s.add_argument("ref", nargs="?", help="DOI, PMID, or arXiv id")
+    s.add_argument("--pdf"); s.add_argument("--supp", action="append", help="a supplement file (repeatable)")
+    s.add_argument("--move", action="store_true", help="move the file(s) into the store, leaving a symlink behind")
+    s.add_argument("--id"); s.add_argument("--aliases", help="names agents will search by, comma-separated (first one shapes the id)")
+    for c in ("title", "authors", "venue", "kind", "summary", "tags", "links", "notes", "url"):
+        s.add_argument("--" + c)
+    s.add_argument("--year", type=int); s.add_argument("--why", help="why we need it (recorded if it ends up WANTED)")
+    s.add_argument("--no-fetch", action="store_true", help="do not try to download an open-access copy")
+    s.add_argument("--force", action="store_true", help="accept a PDF whose text does not match the record's title")
+    s.add_argument("--by"); s.set_defaults(fn=cmd_add)
+    s = sub.add_parser("want", help="register a paper we need but do not hold (same as add, records why)")
+    s.add_argument("ref"); s.add_argument("--why", required=True); s.add_argument("--aliases"); s.add_argument("--tags")
+    s.add_argument("--id"); s.add_argument("--by")
+    s.set_defaults(fn=lambda a: cmd_add(argparse.Namespace(**{**{k: None for k in (
+        "pdf", "supp", "title", "authors", "venue", "kind", "summary", "links", "notes", "url", "year")},
+        "move": False, "no_fetch": False, "force": False, **vars(a)})))
+    s = sub.add_parser("attach", help="attach the PDF of a WANTED paper, or a supplement")
+    s.add_argument("id"); s.add_argument("file"); s.add_argument("--supp", action="store_true")
+    s.add_argument("--move", action="store_true"); s.add_argument("--replace", action="store_true")
+    s.add_argument("--force", action="store_true"); s.add_argument("--by"); s.set_defaults(fn=cmd_attach)
+    s = sub.add_parser("update", help="edit fields; --verified marks the card checked against the text")
+    s.add_argument("id")
+    for c in WRITE_COLS:
+        s.add_argument("--" + c, type=int if c == "year" else str)
+    s.add_argument("--verified", action="store_true"); s.add_argument("--verified-how", dest="verified_how")
+    s.add_argument("--by"); s.set_defaults(fn=cmd_update)
+    s = sub.add_parser("rename", help="change a paper's id (moves its directory, re-points symlinks)")
+    s.add_argument("old"); s.add_argument("new"); s.add_argument("--by"); s.set_defaults(fn=cmd_rename)
+    s = sub.add_parser("card", help="path + state of a paper's card (scaffolds it if missing)")
+    s.add_argument("id"); s.set_defaults(fn=cmd_card)
+    for n, fn in (("render", cmd_render), ("audit", cmd_audit), ("maint", cmd_maint)):
+        sub.add_parser(n).set_defaults(fn=fn)
+    return p
+
+if __name__ == "__main__":
+    args = build_parser().parse_args()
+    if args.cmd == "grep":
+        if args.all:
+            if not args.pattern and args.id: args.pattern, args.id = args.id, None
+            if not args.pattern: die("usage: lab lit grep --all '<pattern>'", 2)
+        elif not (args.id and args.pattern):
+            die("usage: lab lit grep <id> '<pattern>'   ·   lab lit grep --all '<pattern>'", 2)
+    args.fn(args)

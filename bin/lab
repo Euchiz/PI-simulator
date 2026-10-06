@@ -2,7 +2,7 @@
 # lab — tiny coordination CLI for a multi-session "lab".
 # Blackboard lives in $LAB_HOME (default ~/lab). Sessions share this filesystem.
 # This file is the DISPATCHER + identity/admin/announce; each family lives in its
-# own module beside it (lab-msg, lab-meeting, lab-data, lab-tool, lab-task, lab-roster,
+# own module beside it (lab-msg, lab-meeting, lab-data, lab-tool, lab-lit, lab-task, lab-roster,
 # lab-ext, lab-know), with shared helpers in lab-common.sh.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/lab-common.sh"
@@ -179,6 +179,32 @@ lab — announcements & status
   lab health                       Run the daily health check now -> HEALTH.md (alerts if flagged)
 EOF
 ;;
+    lit|literature|paper|papers) cat <<'EOF'
+lab — literature registry (every paper we cite, with its full text at hand)
+
+  lab lit find <alias|title|author|topic>   Find a paper; with no title/alias hit it searches the full texts
+  lab lit show <id>                Record + card (what it says, with page refs) or the abstract
+  lab lit grep <id> '<pattern>'    CHECK A DETAIL against the text — hits come with page numbers
+  lab lit grep --all '<pattern>'   Which of our papers say this?
+  lab lit text <id> [--pages 3-5] [--supp N]   Read pages
+  lab lit add <doi|pmid|arxiv>     Register a paper; fetches the full text when open access,
+                                   otherwise registers it WANTED (abstract only) for Zac to attach
+  lab lit add --pdf <file> [--move]   Register a PDF you hold; it is identified from its own text
+  lab lit want <doi> --why "…"     We need it and cannot get it — Zac sees `lab lit list --wanted`
+  lab lit attach <id> <pdf> [--supp]   Add the PDF to a WANTED paper, or a supplement to any paper
+  lab lit card <id>                The paper's card: path + state (unfilled / draft / checked)
+  lab lit update <id> --summary … --aliases … --tags … [--verified --verified-how …]
+  lab lit list [--wanted|--no-card|--tag T] · audit · render · maint
+
+THE RULE: before you state what a paper says, find it here and check the detail in its text.
+"I recall the paper reports …" is not a source. If it is not here, `lab lit add <doi>` — then
+either you have the text, or it is on the WANTED list and you say so.
+Every record is checked against the PDF's own text (a file named after one paper often holds
+another); `--aliases` are the names agents search by, so give the method name (PORE-cupine).
+Page refs (p.N) are the PDF file's pages, not the journal's printed numbers. The text layer
+flattens superscripts — "107" may be 10^7, "30 UTR" is 3' UTR — so check exponents in the PDF.
+EOF
+;;
     admin|setup) cat <<'EOF'
 lab — setup & admin
 
@@ -201,6 +227,7 @@ lab — multi-agent coordination for Claude Code sessions ("PI simulator")
   MEETINGS      lab meeting [convene|post|read|status|compile|list|close|checkin]
   DATA          lab data [check|find|add|update|show|list|mv|render|export|audit|maint]
   TOOLS         lab tool [find|show|add|update|list|mv|deprecate|render|export|audit|maint]
+  LITERATURE    lab lit [find|show|grep|text|add|want|attach|card|update|list|audit]   papers + full text
   KNOWLEDGE     lab claim [find|add|show|retract|list|confirm|review|link-card] · facts
   CARDS         lab card [new|check|show] · lab claim link-card <id> <CARD.md>   ("no card, no holds")
   AIMS          lab aim [tree|show|log|set|propose|pending|approve|reject|link|seed]  (Zac's project mind map)
@@ -216,7 +243,7 @@ lab — multi-agent coordination for Claude Code sessions ("PI simulator")
                 lab migrate start|precheck|status|close|force|verify-dead|move|aftercheck
   ADMIN         lab setup [name] · init · register · manager · technician · projects · name · whoami · ext
 
-  lab help <topic>     topics: messaging, tasks, meetings, data, tools, knowledge, board, admin
+  lab help <topic>     topics: messaging, tasks, meetings, data, tools, lit, knowledge, board, admin
   lab <cmd> --help     per-command flags (data/task/ext)
 
 Quick start:  lab init  ·  lab register <name> <path>  ·  lab who  ·  lab task
@@ -526,6 +553,7 @@ EOS
 -- where to look before doing anything --
   lab claim find <topic>    already concluded?      lab aim show <id>    a node's verdict + evidence
   lab data find <keywords>  already have it?        lab tool find <kw>   already installed?
+  lab lit find <paper>      the paper + its text    lab lit grep <id> '<pattern>'   check what it actually says
   lab map                   refresh ~/lab/KNOWLEDGE_MAP.html
 EOS
 }
@@ -548,7 +576,8 @@ cmd_startup() {
   • lab tool find <purpose>    right software: path + exact invocation + env + gotchas    (lab help tools)
   • lab data find <keywords>   already have that dataset? check BEFORE downloading         (lab help data)
   • lab claim find <topic>     what we've concluded — retracted stays hidden · lab facts   (lab help knowledge)
-  Register what YOU produce the moment it works:  lab tool add · lab data add · lab claim add.
+  • lab lit find <paper>       a cited paper's card + full text — check details with lab lit grep, never from memory   (lab help lit)
+  Register what YOU produce the moment it works:  lab tool add · lab data add · lab claim add · lab lit add <doi>.
 EOF
   echo '[lab] Live delivery: nothing to arm. A "lab mail" nudge from another session means run lab read; when you lab send something time-sensitive, make the SendMessage call it prints.'
 }
@@ -568,6 +597,7 @@ case "$cmd" in
   roster)    exec python3 "$SELF/lab-roster" "$@";;
   data)      exec python3 "$SELF/lab-data" "$@";;
   tool|tools) exec python3 "$SELF/lab-tool" "$@";;
+  lit|literature|paper|papers) exec python3 "$SELF/lab-lit" "$@";;   # papers with their full text
   claim)     exec python3 "$SELF/lab-know" "$@";;
   branch)    exec python3 "$SELF/lab-know" branch "$@";;
   facts)     exec python3 "$SELF/lab-know" facts "$@";;

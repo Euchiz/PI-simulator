@@ -105,6 +105,13 @@ failure-first (*"crashes unless this env var is set"* beats *"pin this version"*
 that needs it searches by purpose and gets a command it can run, instead of hunting the filesystem
 or rebuilding what already exists.
 
+📄 &nbsp; **Stop citing papers from memory.** &nbsp; Every paper the project leans on is registered with
+its PDF, its full text and a short card of what it actually says, with page numbers. An agent that
+thinks of a reference looks it up and checks the detail against the text, so *"as I recall, the paper
+reports…"* stops being a source. A paper it can't get becomes a visible **wanted** item rather than
+a confident paraphrase. Open-access papers are fetched automatically, and every PDF is checked
+against its own title page, because a file named after one paper often holds another.
+
 🧠 &nbsp; **Remember what the project concluded — and what it took back.** &nbsp; Every result, null and
 decision is recorded as a *claim*, with the exact conditions that produced it and whether it still
 stands. Those claims hang off an **aim tree** — the thing your project is actually trying to prove —
@@ -226,6 +233,7 @@ the same commands your agents use are there for you: `lab help` for a map, or `l
 | [`docs/knowledge-map.md`](docs/knowledge-map.md) | the aim tree, claims and experiment cards — and why it isn't a RAG system |
 | [`docs/calendar.md`](docs/calendar.md) | dated entries that escalate to their owner, and why they stay quiet |
 | [`docs/dataset-registry.md`](docs/dataset-registry.md) | what gets recorded about each dataset, and why |
+| [`docs/literature.md`](docs/literature.md) | the paper registry: full text at hand, cards with page refs, and the WANTED list |
 | [`docs/external-reviewers.md`](docs/external-reviewers.md) | adding an outside reviewer |
 | [`examples/`](examples/) | ready-made snippets to drop into your own setup |
 
