@@ -64,9 +64,12 @@ def notify(to, subj, body):
     to = pkey(to or "")
     if not to or to == me(): return
     try:
-        subprocess.run([os.path.join(LAB,"bin","lab"),"send","--force",to,subj,body],
-                       capture_output=True, text=True, timeout=20,
-                       env={**os.environ, "LAB_HOME": LAB})
+        r = subprocess.run([os.path.join(LAB,"bin","lab"),"send","--force",to,subj,body],
+                           capture_output=True, text=True, timeout=20,
+                           env={**os.environ, "LAB_HOME": LAB})
+        # pass the wake-up through: a notice nobody wakes for is a notice nobody reads
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("⚠") or line.lstrip().startswith("SendMessage("): print(line)
     except Exception as e:
         print(f"  (notice to {to} failed: {type(e).__name__})", file=sys.stderr)
 

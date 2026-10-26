@@ -37,11 +37,12 @@ EOF
   wake_hint "$to" "$from" "$subj"
 }
 
-# The mail file is the durable record; it does not wake anyone. Waking is Claude Code's own
-# cross-session messaging (SendMessage): an idle session gets a new turn, a busy one reads it between
-# tool calls. A shell cannot send that -- the socket wire format is undocumented -- so print the exact
-# one-line call for the sending agent to make. Resolves the lab key to the Claude session name, which
-# is what SendMessage addresses. Stays silent if the recipient has no session (nothing to wake).
+# The mail file is the durable record; it does not wake anyone, and a session cannot notice new mail on
+# its own (no watcher survives Claude Code's caps). So the wake-up is MANDATORY, not an option: without
+# it the recipient does not see the mail until it restarts. Waking is Claude Code's own cross-session
+# messaging (SendMessage): an idle session gets a new turn, a busy one reads it between tool calls. A
+# shell cannot send that -- the socket wire format is undocumented -- so print the exact call for the
+# sending agent to make. Resolves the lab key to the Claude session name, which SendMessage addresses.
 wake_hint() {
   local to="$1" from="$2" subj="$3" name
   name="$(python3 - "$to" <<'PY2' 2>/dev/null
@@ -58,9 +59,14 @@ for f in glob.glob(os.path.expanduser("~/.claude/jobs/*/state.json")):
 if best: print(best[1])
 PY2
 )"
-  [ -n "$name" ] || return 0
+  [ "$to" = "$from" ] && return 0                     # mail to yourself: nothing to wake
+  if [ -z "$name" ]; then
+    echo "↪ '$to' has no Claude session to wake; it reads this at its next start."
+    return 0
+  fi
   subj="${subj//\"/\'}"
-  echo "↪ wake them now (if it is time-sensitive):  SendMessage(to: \"$name\", message: \"lab mail from $from: $subj — run lab read\")"
+  echo "⚠ NOT RECEIVED until you wake them: sessions cannot see new mail on their own. Make this call now:"
+  echo "    SendMessage(to: \"$name\", message: \"lab mail from $from: $subj — run lab read\")"
 }
 
 cmd_broadcast() {
@@ -68,13 +74,20 @@ cmd_broadcast() {
   local subj="${1:?usage: lab broadcast <subject> <body>}"; shift || true
   local body="${*:-}"; [ -n "$body" ] || { [ -t 0 ] || body="$(cat)"; }
   [ -n "$body" ] || die "usage: lab broadcast <subject> <body>|<stdin>"
-  local sent=0
+  local sent=0 calls="" out
   while read -r key; do
     [ -n "$key" ] || continue
-    cmd_send --force "$key" "$subj" "$body" >/dev/null   # fan-out: reach every registered inbox
+    out="$(cmd_send --force "$key" "$subj" "$body")"   # fan-out: reach every registered inbox
+    calls+="$(printf '%s\n' "$out" | grep '^    SendMessage(' || true)"$'\n'
     sent=$((sent+1))
   done < <(grep '^- \*\*' "$REG" 2>/dev/null | sed -E 's/^- \*\*([^*]+)\*\*.*/\1/')
   echo "lab: broadcast to $sent sessions — \"$subj\""
+  # every recipient needs its own wake-up, or the broadcast sits unread until each one restarts
+  calls="$(printf '%s' "$calls" | grep -v '^$' || true)"
+  if [ -n "$calls" ]; then
+    echo "⚠ NOT RECEIVED until you wake them: sessions cannot see new mail on their own. Make EVERY call:"
+    printf '%s\n' "$calls"
+  fi
 }
 
 cmd_inbox() {

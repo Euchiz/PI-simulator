@@ -31,8 +31,9 @@ name:
 There is no watcher any more (`lab watch` is retired; Claude Code caps background commands and
 Monitor). Mail lands in the lab inbox and `lab read` (step 1) already consumed it. Live wake-ups use
 Claude Code's own cross-session messaging: when another session sends you a "lab mail …" nudge,
-run `~/lab/bin/lab read`. When YOU `lab send` something time-sensitive, make the `SendMessage` call it
-prints. Do not start a watcher or a polling loop.
+run `~/lab/bin/lab read`. After EVERY `lab send` / `lab broadcast` you make, make the `SendMessage`
+call(s) it prints — sessions cannot see new mail on their own, so no nudge means no delivery. Do not
+start a watcher or a polling loop.
 
 ## 3. Self-check the lab system
 

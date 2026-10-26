@@ -18,7 +18,7 @@ lab — messaging between sessions
   lab broadcast <subject> <body>   Send the same message to every registered session
   lab inbox [project]              Count unread messages
   lab read [project]               Print your unread messages and mark them read
-  lab send <to> "<subj>" "<body>"  Durable mail; prints the SendMessage call that wakes them
+  lab send <to> "<subj>" "<body>"  Durable mail + the SendMessage call you MUST make to wake them
   lab roster [who|tsv|resolve X]   Raw roster access (who = the same list as `lab who`)
 
 Identity is a STABLE job id, not the name: `lab send @<job-id>` always works, and a
@@ -426,7 +426,8 @@ affairs for me.
    otherwise the scheduled jobs write to a mailbox nobody reads. Do NOT `lab register`
    yourself: operator roles (you, and the technician) stay OUT of the research roster so
    you don't appear in standups or rollups. Run `lab read` to collect your mail. A "lab mail" nudge
-   from another session (SendMessage) means run `lab read` again.
+   from another session (SendMessage) means run `lab read` again. Every `lab send` you make must be
+   followed by the SendMessage call it prints — without it the recipient never sees the mail.
 2. LEARN THE SYSTEM. Skim `lab help` and docs/PROTOCOL.md. `lab who` shows who you
    can reach right now.
 3. YOUR JOB IS THE LAB'S AFFAIRS, NOT ITS RESEARCH. You convene standups
@@ -476,7 +477,8 @@ research sessions never have to think about the plumbing.
    otherwise the daily health check's alerts go to the wrong mailbox. Do NOT
    `lab register` yourself: like the manager, you are an operator role and stay OUT of
    the research roster. Run `lab read` to collect your mail. A "lab mail" nudge from
-   another session (SendMessage) means run `lab read` again.
+   another session (SendMessage) means run `lab read` again. Every `lab send` you make must be
+   followed by the SendMessage call it prints — without it the recipient never sees the mail.
 2. NODE + COMPUTE HEALTH. You own the daily health check: `lab health` writes
    ~/lab/HEALTH.md and, when it flags something, mails you. Act on what it surfaces — disk
    and scratch filling up, load and memory, GPUs, stuck or runaway jobs. It's a coarse
@@ -548,7 +550,7 @@ EOS
 
 -- LIVE DELIVERY: nothing to arm --
   Mail is in your lab inbox (lab read). A "lab mail" nudge from another session means run lab read.
-  When you lab send something time-sensitive, make the SendMessage call it prints.
+  After EVERY lab send, make the SendMessage call it prints — no nudge, no delivery.
 
 -- where to look before doing anything --
   lab claim find <topic>    already concluded?      lab aim show <id>    a node's verdict + evidence
@@ -579,7 +581,7 @@ cmd_startup() {
   • lab lit find <paper>       a cited paper's card + full text — check details with lab lit grep, never from memory   (lab help lit)
   Register what YOU produce the moment it works:  lab tool add · lab data add · lab claim add · lab lit add <doi>.
 EOF
-  echo '[lab] Live delivery: nothing to arm. A "lab mail" nudge from another session means run lab read; when you lab send something time-sensitive, make the SendMessage call it prints.'
+  echo '[lab] Live delivery: nothing to arm. A "lab mail" nudge from another session means run lab read. After EVERY lab send, make the SendMessage call it prints — sessions cannot see new mail on their own, so no nudge means no delivery.'
 }
 
 cmd="${1:-}"; shift || true

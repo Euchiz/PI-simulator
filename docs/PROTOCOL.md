@@ -27,9 +27,11 @@ Add `~/lab/bin` to PATH, or call the CLI by full path.
 ## Live message delivery — Claude Code's own messaging, no watcher
 
 `lab send` writes the message to the recipient's lab inbox — the **durable record**, read at their
-session start and any time with `~/lab/bin/lab read`. It does **not** wake them. If it is
-time-sensitive, wake them with Claude Code's built-in cross-session messaging: `lab send` prints the
-exact one-line call to make, e.g.
+session start and any time with `~/lab/bin/lab read`. It does **not** wake them, and a session cannot
+notice new mail on its own. So **every** `lab send` (and `lab broadcast`, and the notices `lab task`
+sends) must be followed by the wake-up it prints, using Claude Code's built-in cross-session
+messaging. **No nudge, no delivery:** without it the mail sits unread until the recipient restarts.
+The call looks like:
 
     SendMessage(to: "Manager", message: "lab mail from technician: <subject> — run lab read")
 
