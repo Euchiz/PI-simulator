@@ -61,6 +61,11 @@ PY2
 )"
   [ "$to" = "$from" ] && return 0                     # mail to yourself: nothing to wake
   if [ -z "$name" ]; then
+    # an external reviewer (codex, agy …) is a daemon that polls its own inbox: nothing to wake
+    if cut -f1 "$LAB_HOME/external.tsv" 2>/dev/null | grep -qx "$to"; then
+      echo "↪ '$to' is an external reviewer; its daemon picks this up on its own. No wake-up needed."
+      return 0
+    fi
     echo "↪ '$to' has no Claude session to wake; it reads this at its next start."
     return 0
   fi
