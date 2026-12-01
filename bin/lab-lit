@@ -165,7 +165,11 @@ def crossref(doi):
     m = j["message"]
     authors = []
     for a in m.get("author", []):
-        if a.get("family"): authors.append(f"{a['family']} {initials(a.get('given',''))}".strip())
+        fam, given = a.get("family") or "", a.get("given") or ""
+        # some records put a suffix in the family slot ("Timothy Truong" + "Jr"): take the real surname
+        if fam.rstrip(".").lower() in ("jr", "sr", "ii", "iii", "iv") and len(given.split()) > 1:
+            fam, given = given.split()[-1], " ".join(given.split()[:-1])
+        if fam: authors.append(f"{fam} {initials(given)}".strip())
         elif a.get("name"): authors.append(a["name"])
     dp = ((m.get("issued") or m.get("published") or m.get("posted") or {}).get("date-parts") or [[None]])[0]
     venue = (m.get("container-title") or [""])[0]
