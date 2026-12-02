@@ -515,12 +515,12 @@ cmd_name() {
 }
 
 # The SessionStart briefing — ONE source of truth the hook injects at every session start (also on
-# resume/compact). Points agents at the shared indexes (reach these, don't disk-scan) + arms delivery.
+# resume/compact). Points agents at the shared indexes (reach these, don't disk-scan) + states the delivery rule.
 # Edit here to change what every session sees at startup; hooks just call `lab startup`.
 cmd_setup() {
   # "Set up the lab system" — the orient-me command for a fresh or restarted session, and for
   # "I have no topic in mind". SessionStart already injects the aims tree, but it CANNOT fix a lost
-  # identity or arm the watcher, so those are the two things this makes explicit.
+  # identity or read the inbox, so those are the two things this makes explicit.
   ensure_init
   local want="${1:-}"
   [ -n "$want" ] && cmd_register "$want" >/dev/null 2>&1

@@ -327,8 +327,7 @@ def cmd_force(a):
 
 SETUP_PROMPT = (
     "This session was just migrated to a new node. Run the lab-setup skill now: repair this "
-    "session's lab identity, consume its inbox, ARM the live message watcher, and self-check the "
-    "lab wiring. Then report the state in a few lines and STOP — do not resume any previous work "
+    "session's lab identity, consume its inbox, and self-check the lab wiring. Then report the state in a few lines and STOP — do not resume any previous work "
     "and do not start anything new until asked. If the conversation above mentions in-flight "
     "sbatch job ids, list them in your report so they are not lost."
 )
@@ -442,8 +441,8 @@ def cmd_move(a):
         # exactly what a migration wants, recorded as moved_to. Do not "fix" this to match refresh.
         cmd = ["claude","--bg","--remote-control","--resume",sid,"--name",agent]
         if not a.no_setup:
-            # Re-attach the session to the lab on arrival: identity, inbox, and — the part no shell
-            # can do — ARM THE WATCHER. Explicitly tells it to stop afterwards: a rotation can land
+            # Re-attach the session to the lab on arrival: identity, inbox and a wiring self-check
+            # (there is no watcher to arm any more). Explicitly tells it to stop afterwards: a rotation can land
             # unattended at 3am, and a session resuming work with nobody watching is not wanted.
             cmd.append(SETUP_PROMPT)
         try:
