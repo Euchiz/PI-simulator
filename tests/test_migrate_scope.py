@@ -30,7 +30,7 @@ class MigrateScope(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.home = self.root / "home"
+        self.claude = self.root / "claude"
         self.lab = self.root / "lab"
         self.stops = self.root / "stops.log"
         bindir = self.root / "bin"
@@ -41,20 +41,29 @@ class MigrateScope(unittest.TestCase):
         # gamma has no local process at all (a cloud or other-machine session)
         self.alpha = self.child("4242")
         self.beta = self.child("5555")
+        self.sessions = self.root / "sessions.json"
         sessions = [dict(id="aaaa1111", name="alpha", sessionId="sid-alpha", state="done", pid=self.alpha),
                     dict(id="bbbb2222", name="beta", sessionId="sid-beta", state="done", pid=self.beta),
-                    dict(id="cccc3333", name="gamma", sessionId="sid-gamma", state="working")]
-        (self.root / "sessions.json").write_text(json.dumps(sessions))
-        project = self.home / ".claude" / "projects" / "proj"
+                    dict(id="cccc3333", name="gamma", sessionId="sid-gamma", state="working"),
+                    dict(id="dddd4444", name="unregistered", sessionId="sid-delta", state="done", pid=self.child("4242")),
+                    dict(id="eeee5555", name="login", sessionId="sid-login", state="done", pid=self.child(None)),
+                    dict(id="ffff6666", name="wrong-job-id", sessionId="sid-wrong", state="done", pid=self.child("4242"))]
+        self.sessions.write_text(json.dumps(sessions))
+        self.lab.mkdir()
+        (self.lab / ".roster.tsv").write_text("aaaa1111\talpha\nbbbb2222\tbeta\ncccc3333\tgamma\neeee5555\tlogin\nffff7777\twrong-job-id\n")
+        project = self.claude / "projects" / "proj"
         project.mkdir(parents=True)
         for s in sessions:                                    # every session is resumable
             (project / f"{s['sessionId']}.jsonl").write_text("{}\n")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("SLURM_", "CLAUDE_", "LAB_"))}
-        self.env.update(HOME=str(self.home), LAB_HOME=str(self.lab), PATH=f"{bindir}:{os.environ['PATH']}",
-                        TEST_SESSIONS=str(self.root / "sessions.json"), TEST_STOPS=str(self.stops))
+        self.env.update(CLAUDE_CONFIG_DIR=str(self.claude), LAB_HOME=str(self.lab), PATH=f"{bindir}:{os.environ['PATH']}",
+                        TEST_SESSIONS=str(self.sessions), TEST_STOPS=str(self.stops))
 
     def child(self, job):
-        proc = subprocess.Popen(["sleep", "120"], env={**os.environ, "SLURM_JOB_ID": job})
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SLURM_", "CLAUDE_"))}
+        if job:
+            env["SLURM_JOB_ID"] = job
+        proc = subprocess.Popen(["sleep", "120"], env=env)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
         return proc.pid
@@ -79,17 +88,32 @@ class MigrateScope(unittest.TestCase):
         self.migrate("force", job="4242")
         self.assertEqual(self.stopped(), ["aaaa1111"])
 
-    def test_without_slurm_every_local_session_is_in_scope_but_not_remote_ones(self):
+    def test_without_slurm_only_registered_sessions_outside_any_job_are_in_scope(self):
         self.migrate("start", "--new-job", "9999", "--no-notify")
-        self.assertEqual(self.recorded(), ["alpha", "beta"])
+        self.assertEqual(self.recorded(), ["login"])
         self.migrate("force")
-        self.assertEqual(sorted(self.stopped()), ["aaaa1111", "bbbb2222"])
+        self.assertEqual(self.stopped(), ["eeee5555"])
 
     def test_a_job_that_owns_no_session_touches_nothing(self):
         out = self.migrate("start", "--new-job", "9999", "--no-notify", job="7777").stdout
         self.assertIn("Nothing will be wrapped up, stopped or moved", out)
         self.assertEqual(self.recorded(), [])
         self.migrate("force", job="7777")
+        self.assertEqual(self.stopped(), [])
+
+    def test_force_rechecks_that_prechecked_session_still_belongs_to_the_job(self):
+        self.migrate("start", "--new-job", "9999", "--no-notify", job="4242")
+        rows = json.loads(self.sessions.read_text())
+        rows[0]["pid"] = self.beta
+        self.sessions.write_text(json.dumps(rows))
+        self.migrate("force", job="4242")
+        self.assertEqual(self.stopped(), [])
+
+    def test_force_on_another_job_is_rejected_even_with_a_valid_manifest(self):
+        self.migrate("start", "--new-job", "9999", "--no-notify", job="4242")
+        result = self.migrate("force", job="5555")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("departing lab host", result.stderr)
         self.assertEqual(self.stopped(), [])
 
 

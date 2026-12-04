@@ -254,7 +254,7 @@ _bootstrap() {   # am I a successor? if so, wait for greenlight and PULL
     "$SELF/lab" migrate status --id "$mid" >/dev/null 2>&1 && sessions_ready=1
     if [ -z "$oldjob" ]; then
       [ "${LAB_HOST_CODEX:-0}" != 1 ] && old_gone=1
-    elif jobs=$(timeout 20 squeue -h -u "$UID" -o '%i' 2>/dev/null) && ! grep -Fxq -- "$oldjob" <<< "$jobs"; then
+    elif jobs=$(timeout 20 squeue --me -h -o '%i' 2>/dev/null) && ! grep -Fxq -- "$oldjob" <<< "$jobs"; then
       old_gone=1
     fi
     if [ "$sessions_ready" = 1 ] && [ "$old_gone" = 1 ]; then
@@ -318,8 +318,11 @@ _run() {
   # terminates the job (observed: exit 0:10, killed before the handler ever ran). With `exec`, this
   # script IS the signalled process, so the trap applies.
   trap '_warn' USR1
+  if ! _bootstrap "${1:-}"; then
+    die 'host handoff could not be verified'
+  fi
   _register
-  if _bootstrap "${1:-}" && [ "${LAB_HOST_CODEX:-0}" = 1 ]; then
+  if [ "${LAB_HOST_CODEX:-0}" = 1 ]; then
     local start=(app-server daemon start)
     if [ "${LAB_HOST_CODEX_REMOTE_CONTROL:-0}" = 1 ]; then start=(remote-control start); fi
     if _check_codex_host_bin && timeout 30 "$LAB_CODEX_HOST_BIN" "${start[@]}"; then

@@ -9,44 +9,61 @@ resumes anything — `move`/`aftercheck` do that, on the NEW node.
 """
 import argparse, glob, json, os, re, subprocess, sys, datetime
 
+from lab_identity import CLAUDE_JOBS
+
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
 MIG  = os.path.join(LAB, "migrate")
 WATCH= os.path.join(LAB, ".watch")
-PROJ = os.path.join(HOME, ".claude", "projects")
+PROJ = CLAUDE_JOBS.parent / "projects"
 BIN  = os.path.dirname(os.path.abspath(__file__))
+CLAUDE = os.environ.get("LAB_CLAUDE_BIN") or "claude"
 
 def now():  return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 def die(m): print(f"lab migrate: {m}", file=sys.stderr); sys.exit(1)
 def pkey(s): return re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:50]
 
 # ---------- inputs ----------
-def sessions():
+def sessions(active=False):
     """Every session Claude Code knows about, from `claude agents --json`."""
     try:
-        out = subprocess.run(["claude","agents","--json","--all"], capture_output=True, text=True, timeout=120)
+        args = [CLAUDE, "agents", "--json"]
+        if not active:
+            args.append("--all")
+        out = subprocess.run(args, capture_output=True, text=True, timeout=120, check=True)
         return json.loads(out.stdout or "[]")
     except Exception as e:
         die(f"could not enumerate sessions ({e}). Is `claude` on PATH?")
 
-def in_allocation(sess, old_job):
-    """Split the account's sessions into the ones THIS migration owns and the rest.
+def owns_old_host(man):
+    return (man.get("old_node") == os.uname().nodename
+            and str(man.get("old_job") or "") == os.environ.get("SLURM_JOB_ID", ""))
 
-    `claude agents --all` lists every session on the account (job records live on shared NFS), and
-    from another node it still reports some sessions as live: a probe from m-12-08 on 2026-12-04
-    listed the Manager, which runs on neither node. Recording all of them meant a rotation wrapped
-    up, force-stopped and resumed sessions that were never on the dying node, and a sandbox lab's
-    rotation would do the same to the real lab. A session belongs to this migration only if its
-    process is on THIS node and, when the lab runs in a Slurm host job, inside THAT job (its
-    SLURM_JOB_ID). Anything else is reported and never touched."""
+
+def in_allocation(sess, man, roster):
+    """Match the lab's recorded Claude job ID and the process's allocation."""
+    if not owns_old_host(man):
+        return [], sess
     mine, rest = [], []
     for s in sess:
-        env = ""
-        if s.get("pid"):
-            try: env = open(f"/proc/{int(s['pid'])}/environ", "rb").read().decode("utf8", "replace")
-            except (OSError, ValueError): env = ""
-        job = next((kv.split("=", 1)[1] for kv in env.split("\x00") if kv.startswith("SLURM_JOB_ID=")), None)
-        (mine if env and (not old_job or job == str(old_job)) else rest).append(s)
+        short_id = s.get("id")
+        name = pkey(s.get("name") or short_id)
+        if not short_id or not s.get("sessionId") or roster.get(name) != short_id:
+            rest.append(s)
+            continue
+        try:
+            with open(f"/proc/{int(s['pid'])}/environ", "rb") as proc:
+                env = dict(item.split(b"=", 1) for item in proc.read().split(b"\x00") if b"=" in item)
+        except (KeyError, OSError, ValueError, TypeError):
+            rest.append(s)
+            continue
+        job = env.get(b"SLURM_JOB_ID", b"")
+        current_id = env.get(b"CLAUDE_CODE_SESSION_ID")
+        job_dir = env.get(b"CLAUDE_JOB_DIR")
+        identity_matches = ((not current_id or current_id.decode(errors="replace") == s["sessionId"])
+                            and (not job_dir or os.path.basename(job_dir.rstrip(b"/")) == short_id.encode()))
+        owned = bool(env) and identity_matches and job == str(man.get("old_job") or "").encode()
+        (mine if owned else rest).append(s)
     return mine, rest
 
 def transcript_for(sid):
@@ -71,7 +88,7 @@ def activity(short_id):
       inFlight.tasks / .kinds  -> running background tasks ('monitor', 'local_bash')
       fan[].kind               -> 'monitor' | 'shell' | 'todo'   (todo = a pending item, NOT running)
     """
-    f = os.path.join(HOME, ".claude", "jobs", str(short_id), "state.json")
+    f = CLAUDE_JOBS / str(short_id) / "state.json"
     out = {"shells":0, "monitors":0, "tasks":0, "queued":0, "state":None, "tempo":None, "labels":[]}
     try: d = json.load(open(f))
     except Exception: return out
@@ -102,11 +119,7 @@ def live_session_ids():
     for liveness. PRESENCE IN THE PLAIN LISTING is the signal: --all lists 8, plain lists only the
     1 that is really running.
     """
-    try:
-        out = subprocess.run(["claude","agents","--json"], capture_output=True, text=True, timeout=120)
-        return {x.get("id") for x in json.loads(out.stdout or "[]")}
-    except Exception:
-        return set()
+    return {x.get("id") for x in sessions(active=True)}
 
 def local_pids():
     """short-session-id -> pid|0, for sessions alive on THIS host. A bounded /proc read (never an
@@ -177,6 +190,30 @@ def read_all(mid):
         except Exception: pass
     return out
 
+
+def scoped_records(mid, man):
+    """Older manifests retain their audit rows. Actions require recorded ownership."""
+    roster = lab_agents()
+    if not man.get("old_node"):
+        return []
+    return [r for r in read_all(mid) if r.get("short_id") and r.get("session_id")
+            and r.get("scope_node") == man["old_node"] and r.get("scope_job") == man.get("old_job", "")
+            and (r.get("moved_to") or roster.get(pkey(r.get("agent"))) == r["short_id"])]
+
+
+def live_owned_records(rows, man):
+    current, _ = in_allocation(sessions(active=True), man, lab_agents())
+    identities = {(s["id"], s["sessionId"]) for s in current}
+    return [r for r in rows if (r["short_id"], r["session_id"]) in identities]
+
+
+def stop_owned_session(row, man):
+    if not live_owned_records([row], man):
+        print(f"  SKIP  {row['agent']} — its live session no longer matches this lab and allocation")
+        return False
+    subprocess.run([CLAUDE, "stop", row["short_id"]], capture_output=True, timeout=120, check=True)
+    return True
+
 # ---------- classification ----------
 def classify(s, roster):
     """-> (class, status, note, act). Never kills, never resumes; read-only."""
@@ -230,8 +267,9 @@ def cmd_start(a):
 def cmd_precheck(a):
     mid = a.id or current_mid() or die("no open migration — run `lab migrate start` first")
     roster = lab_agents()
-    try: man = json.load(open(os.path.join(mig_dir(mid),"manifest.json")))
-    except Exception: man = {}
+    man = manifest(mid)
+    if not owns_old_host(man):
+        die("precheck must run on the departing lab host, inside its recorded allocation")
     hours, old_job = man.get("deadline_hours", 8), man.get("old_job", "")
     # GUARD: precheck MUST run on the host where the sessions live. watcher_alive() uses
     # os.kill(pid,0), which only answers for local pids — run it elsewhere and every session
@@ -239,7 +277,7 @@ def cmd_precheck(a):
     # force-closed without warning. Observed once, when a stray test job ran precheck from a
     # compute node while the sessions were on the login node.
     _all = sessions()
-    _sess, _elsewhere = in_allocation(_all, old_job)
+    _sess, _elsewhere = in_allocation(_all, man, roster)
     if _all and not _sess:
         print(f"  ⚠ WARNING: none of the account's {len(_all)} sessions has a process in this allocation "
               f"({os.uname().nodename}{', job ' + str(old_job) if old_job else ''}).\n"
@@ -255,8 +293,10 @@ def cmd_precheck(a):
             try: prev = json.load(open(p))
             except Exception: pass
         # never downgrade a session that already registered itself closed/forced
-        if prev and prev.get("status") in ("closed","forced") and prev.get("by") in ("self","force"):
+        if (prev and prev.get("short_id") == s["id"] and prev.get("session_id") == s["sessionId"]
+                and prev.get("status") in ("closed","forced") and prev.get("by") in ("self","force")):
             st, note, cls = prev["status"], prev.get("note",note), prev.get("class",cls)
+            write_status(mid, name, scope_node=man["old_node"], scope_job=old_job)
         else:
             if cls == "active-watched" and getattr(a,"notify",True):
                 try:
@@ -268,6 +308,7 @@ def cmd_precheck(a):
             write_status(mid, name, status=st, **{"class":cls}, note=note,
                          session_id=s.get("sessionId"), short_id=s.get("id"),
                          cwd=s.get("cwd"), transcript=transcript_for(s.get("sessionId","")),
+                         scope_node=man["old_node"], scope_job=old_job,
                          state_at_check=s.get("state"), is_lab=pkey(name) in roster,
                          running=f"{act['shells']} shell / {act['monitors']} monitor",
                          running_labels=act["labels"],
@@ -284,7 +325,7 @@ def cmd_precheck(a):
         bad  = [r for r in rows if r[1]=="unmigratable"]
         print(f"\n  {len(rows)} session(s) · {len(pend)} pending · {notified} wrap-up message(s) sent")
         if _elsewhere:
-            print(f"  {len(_elsewhere)} other session(s) on the account are not in this allocation "
+            print(f"  {len(_elsewhere)} other session(s) do not match this lab's roster and allocation "
                   f"and are left alone: {', '.join(sorted(str(x.get('name') or x.get('id')) for x in _elsewhere))}")
         if hand:
             print("\n  ⚠ CLOSE THESE BY HAND — active with no watcher, cannot be reached automatically:")
@@ -297,7 +338,7 @@ def cmd_precheck(a):
 
 def cmd_status(a):
     mid = a.id or current_mid() or die("no open migration")
-    rows = read_all(mid)
+    rows = scoped_records(mid, manifest(mid))
     n_pend = sum(1 for r in rows if r.get("status")=="pending")
     print(f"=== migration {mid} ===")
     for r in sorted(rows, key=lambda r:(r.get("status")!="pending", r.get("agent",""))):
@@ -313,22 +354,26 @@ def cmd_close(a):
         agent = (r.stdout or "").strip()
     if not agent or "could not" in agent:
         die("cannot resolve who you are — pass --agent <name>")
+    if pkey(agent) not in {pkey(r["agent"]) for r in scoped_records(mid, manifest(mid))}:
+        die("no verified migration entry for this agent; run precheck on the departing host")
     write_status(mid, agent, status="closed", by="self", note=a.note or "registered by the session itself")
     print(f"migration {mid}: {agent} registered CLOSED")
     return cmd_status(argparse.Namespace(id=mid))
 
 def cmd_force(a):
     mid = a.id or current_mid() or die("no open migration")
-    rows = read_all(mid)
+    man = manifest(mid)
+    if not owns_old_host(man):
+        die("force must run on the departing lab host, inside its recorded allocation")
+    rows = scoped_records(mid, man)
     if a.agent: rows = [r for r in rows if pkey(r.get("agent"))==pkey(a.agent)]
     # A registry status is BOOKKEEPING; it is not a stopped process. A session can register CLOSED
     # ("idle, nothing to wrap up") and keep running — and then `move` refuses it for being alive, so
     # it never migrates and dies with the node instead. Relabelling pending rows kept the LOOP from
     # blocking but left the processes up, which is the half of the deadline that actually matters.
     # So force acts on whatever is still LIVE, whatever the registry says about it.
-    live = live_session_ids()
     pending    = [r for r in rows if r.get("status") == "pending"]
-    still_live = [r for r in rows if r.get("short_id") in live]
+    still_live = live_owned_records(rows, man) if rows else []
     for r in pending:
         write_status(mid, r["agent"], status="forced", by="force",
                      note=a.reason or "deadline reached; forced so the loop does not block")
@@ -336,13 +381,12 @@ def cmd_force(a):
     for r in still_live:
         sid = r.get("short_id")
         print(f"  STOPPING {r['agent']} ({sid}) — still running at the deadline")
-        try: subprocess.run(["claude","stop",sid], capture_output=True, text=True, timeout=120)
+        try: stop_owned_session(r, man)
         except Exception as e: print(f"    stop failed: {type(e).__name__}")
     if still_live:
         # Gate on the OUTCOME, not on stop's exit code: report anything that ignored it, because a
         # survivor is exactly what strands a session at move time.
-        left = live_session_ids()
-        survivors = [r["agent"] for r in still_live if r.get("short_id") in left]
+        survivors = [r["agent"] for r in live_owned_records(still_live, man)]
         print(f"  still running after stop: {', '.join(survivors) if survivors else 'none'}")
     if not pending and not still_live:
         print("nothing pending to force, and no session still running")
@@ -360,6 +404,15 @@ SETUP_PROMPT = (
 def manifest(mid):
     try: return json.load(open(os.path.join(mig_dir(mid),"manifest.json")))
     except Exception: return {}
+
+
+def slurm_job_active(job):
+    try:
+        queued = subprocess.run(["squeue", "--me", "-h", "-o", "%i"], capture_output=True,
+                                text=True, timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return str(job) in queued.stdout.splitlines()
 
 def old_is_dead(rec, man):
     """(dead|False|None, why). Ordered by how authoritative the evidence is.
@@ -379,22 +432,22 @@ def old_is_dead(rec, man):
     #    migrated, and it died with the node.
     job = man.get("old_job")
     if job:
-        r = subprocess.run(["squeue","-h","-j",str(job),"-o","%T"], capture_output=True, text=True, timeout=60)
-        st = (r.stdout or "").strip()
-        if r.returncode != 0 or not st:
+        active = slurm_job_active(job)
+        if active is False:
             return True, f"old job {job} is no longer in the queue — its node is gone"
-        # job still RUNNING: it says nothing about THIS session, so fall through to the listing.
+        if active is None:
+            return None, f"could not verify whether old job {job} has exited"
+        return False, f"old job {job} is still in the Slurm queue"
     # 2. Claude Code's own live-session listing, which works across nodes while the old host lives
     sid = rec.get("short_id")
     if sid in live_session_ids():
         return False, "still listed as a LIVE session (stop it first)"
     # 3. a stamp written ON the old host by `lab migrate verify-dead`
-    if rec.get("process_gone") is True:
+    if rec.get("process_gone") is True and rec.get("verified_on") == man.get("old_node"):
         return True, f"verified gone on {rec.get('verified_on','the old node')} at {rec.get('verified_at','?')}"
     if rec.get("process_gone") is False:
         return False, f"still running on {rec.get('verified_on','the old node')} as pid {rec.get('old_pid')}"
-    # 4. not listed and no contrary stamp — it has been stopped
-    return True, "no longer listed as a live session — it has been stopped"
+    return None, "no liveness verification from the departing host"
 
 def backup(mid, rec):
     d = os.path.join(mig_dir(mid), "backup"); os.makedirs(d, exist_ok=True)
@@ -412,7 +465,8 @@ def backup(mid, rec):
 
 def cmd_move(a):
     mid = a.id or current_mid() or die("no open migration")
-    man, recs = manifest(mid), read_all(mid)
+    man = manifest(mid)
+    recs = scoped_records(mid, man)
     pend = [r for r in recs if r.get("status") == "pending"]
     if pend and not a.force:
         die(f"{len(pend)} session(s) still pending — not greenlit. "
@@ -463,7 +517,7 @@ def cmd_move(a):
         # `lab agents-refresh` must not use them. Here it is the opposite case and the copy is the
         # point: the transcript's process died with the old node, and a NEW record on this node is
         # exactly what a migration wants, recorded as moved_to. Do not "fix" this to match refresh.
-        cmd = ["claude","--bg","--remote-control","--resume",sid,"--name",agent]
+        cmd = [CLAUDE,"--bg","--remote-control","--resume",sid,"--name",agent]
         if not a.no_setup:
             # Re-attach the session to the lab on arrival: identity, inbox and a wiring self-check
             # (there is no watcher to arm any more). Explicitly tells it to stop afterwards: a rotation can land
@@ -498,12 +552,12 @@ def archive_old_jobs(mid, moved):
     inside one filesystem, so it costs nothing and is trivially undone with `mv`. Transcripts live in
     ~/.claude/projects and are not touched.
     """
-    dest_root = os.path.join(HOME, ".claude", "jobs-archive", mid)
+    dest_root = CLAUDE_JOBS.parent / "jobs-archive" / mid
     done, failed = [], []
     for r in moved:
         sid = r.get("short_id")
-        if not sid: continue
-        src = os.path.join(HOME, ".claude", "jobs", str(sid))
+        if not sid or sid == r.get("moved_to"): continue
+        src = CLAUDE_JOBS / str(sid)
         if not os.path.isdir(src): continue
         try:
             os.makedirs(dest_root, exist_ok=True)
@@ -521,8 +575,8 @@ def archive_old_jobs(mid, moved):
 
 def cmd_aftercheck(a):
     mid = a.id or current_mid() or die("no open migration")
-    recs = read_all(mid)
-    live = live_session_ids()          # currently WORKING sessions only
+    recs = scoped_records(mid, manifest(mid))
+    live = live_session_ids() if recs else set()
     moved  = [r for r in recs if r.get("moved_to")]
     forced = [r for r in recs if r.get("status") == "forced"]
     bad    = [r for r in recs if r.get("class") == "unmigratable"]
@@ -553,9 +607,7 @@ def cmd_aftercheck(a):
     old_job = manifest(mid).get("old_job")
     old_node_gone = False
     if old_job:
-        r = subprocess.run(["squeue","-h","-j",str(old_job),"-o","%T"],
-                           capture_output=True, text=True, timeout=60)
-        old_node_gone = (r.returncode != 0 or not (r.stdout or "").strip())
+        old_node_gone = slurm_job_active(old_job) is False
     dupes = [] if old_node_gone else [r for r in moved if r.get("short_id") in live]
     if dupes:
         print("\n  ⚠⚠ SAME LAB NAME LIVE TWICE — the pre-migration session is still running and will")
@@ -582,9 +634,13 @@ def cmd_aftercheck(a):
 def cmd_verify_dead(a):
     """Run ON THE OLD NODE. Stamps each session with whether its process is actually gone."""
     mid = a.id or current_mid() or die("no open migration")
-    live, host = live_session_ids(), os.uname().nodename
+    man = manifest(mid)
+    if not owns_old_host(man):
+        die("verify-dead must run on the departing lab host, inside its recorded allocation")
+    rows = scoped_records(mid, man)
+    live, host = live_session_ids() if rows else set(), os.uname().nodename
     n_gone = n_live = 0
-    for r in read_all(mid):
+    for r in rows:
         sid = r.get("short_id")
         if not sid: continue
         alive = sid in live
@@ -626,7 +682,9 @@ def cmd_depart(a):
         print(f"=== resuming departure {mid} — re-checking current state ===")
         cmd_precheck(argparse.Namespace(id=mid, notify=not a.no_notify, quiet=True))
 
-    pend = [r for r in read_all(mid) if r.get("status") == "pending"]
+    man = manifest(mid)
+    rows = scoped_records(mid, man)
+    pend = [r for r in rows if r.get("status") == "pending"]
     if pend:
         print(f"\n  {len(pend)} session(s) still wrapping up:")
         for r in pend: print(f"      {r['agent']:<16} {r.get('note','')}")
@@ -634,9 +692,8 @@ def cmd_depart(a):
         print("      lab migrate force")
         return 2
 
-    movable = [r for r in read_all(mid) if r.get("status") in ("closed","forced") and r.get("transcript")]
-    alive_ids = live_session_ids()
-    live = [r for r in movable if r.get("short_id") in alive_ids]
+    movable = [r for r in rows if r.get("status") in ("closed","forced") and r.get("transcript")]
+    live = live_owned_records(movable, man) if movable else []
     if live:
         if not a.stop_sessions:
             print(f"\n  {len(live)} session(s) are drained but their processes are STILL RUNNING here.")
@@ -650,8 +707,8 @@ def cmd_depart(a):
             if sid == me:
                 print(f"  SKIP  {r['agent']} — this is the session running depart; stop it last, by hand")
                 continue
-            subprocess.run(["claude","stop",sid], capture_output=True, timeout=120)
-            print(f"  stopped {r['agent']} ({sid})")
+            if stop_owned_session(r, man):
+                print(f"  stopped {r['agent']} ({sid})")
 
     rc = cmd_verify_dead(argparse.Namespace(id=mid))
     print(f"\n=== next ===")

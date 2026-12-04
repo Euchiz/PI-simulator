@@ -21,7 +21,7 @@ and codex-framework and technician have settled the isolation details below.
 
 | shared thing | risk | requirement |
 |---|---|---|
-| Claude session list (`claude agents --all`) | `lab migrate` records EVERY session the account has, and `force` runs `claude stop` on every recorded session still live at the deadline. A sandbox rotation would try to stop the real lab | **Fix first:** scope migrate's precheck/force/move to sessions that are in this `LAB_HOME`'s roster AND running on the old node. technician owns this (lab-migrate is not touched by multi-cli) |
+| Claude session list (`claude agents --all`) | The account can include unrelated sessions on the same node or in another allocation | Register each `drill-*` pilot in the sandbox roster. Migration checks the roster and the predecessor allocation independently, then rechecks a live session just before stopping it |
 | `LAB_HOME` | the drill writes rosters, markers, inboxes and health reports | its own lab under `/scr1/users/zouy1/claude_tmp/multicli-drill/lab`, initialised with `lab init` |
 | the deployed CLI | testing a moving worktree | copy `bin/` from ONE pinned commit into the sandbox (`$LAB_HOME/bin`), so the drill tests exactly what would be merged |
 | Codex state and daemon endpoint | the drill daemon must not touch the real app-server or its threads | codex-framework's side: its own Codex home and socket, and disposable threads bound only in the sandbox |
@@ -35,8 +35,10 @@ and codex-framework and technician have settled the isolation details below.
 | sandbox host job | 2 (predecessor + successor, overlapping ~10 min at rotation) | 6 CPU, 16 GB, defq | 2:30:00 each |
 | third-node sender | 1 | 1 CPU, 1 GB | 0:10:00 |
 
-The rotation is triggered on demand with `scancel --signal=USR1 --batch <host job>` (the same SIGUSR1
-Slurm sends at T-warn), so the drill does not wait for a walltime.
+Trigger the handoff with `scancel --signal=USR1 --batch <sandbox predecessor job>` (the same signal
+Slurm sends at T-warn). Once the pilots have checkpointed and the successor is waiting, end the
+recorded sandbox predecessor. Verify both job IDs in the sandbox migration manifest before acting.
+The successor waits until Slurm confirms the predecessor is gone.
 
 ## Steps (Slurm and Claude side; codex-framework drives the Codex side)
 
