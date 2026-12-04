@@ -12,11 +12,12 @@ Companion to (not a replacement for) `lab data` (find verified X) and git (code/
 """
 import sqlite3, sys, os, re, argparse, datetime, hashlib, json, subprocess
 
+from lab_identity import resolve_self
+
 HOME   = os.path.expanduser("~")
 LAB    = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
 DB     = os.path.join(LAB, "knowledge.db")
 LOCK   = os.path.join(LAB, ".knowledge.lock")
-ROSTER = os.path.join(LAB, ".roster.tsv")
 
 KINDS    = ("result", "insight", "decision", "settled-fact", "method-lesson")
 STATUSES = ("open", "holds", "null", "retracted", "superseded", "confounded")
@@ -30,30 +31,6 @@ def die(msg, code=1): print(f"lab claim: {msg}", file=sys.stderr); sys.exit(code
 def slug(s):
     s = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
     return s[:40] or "claim"
-
-def pkey(s):   # roster/name normalizer, matching lab-data
-    return re.sub(r"-+$", "", re.sub(r"^-+", "", re.sub(r"[^a-z0-9]+", "-", (s or "").lower())))[:50]
-
-def resolve_self():   # who is calling — mirror lab-data: state.json name, roster-by-jobid, then LAB_FROM
-    jd  = os.environ.get("CLAUDE_JOB_DIR", "")
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    for c in [os.path.join(jd, "state.json") if jd else "",
-              os.path.join(os.path.dirname(jd), "state.json") if jd else "",
-              os.path.join(HOME, ".claude", "jobs", sid.split("-")[0], "state.json") if sid else ""]:
-        if c and os.path.isfile(c):
-            try:
-                n = pkey(json.load(open(c)).get("name", ""))
-                if n: return n
-            except Exception: pass
-    m = re.search(r"/jobs/([0-9a-f]+)", jd)   # roster fallback: jobid -> current agent name
-    if m:
-        try:
-            with open(ROSTER) as f:
-                for line in f:
-                    p = line.rstrip("\n").split("\t")
-                    if len(p) >= 2 and p[0] == m.group(1): return pkey(p[1])
-        except Exception: pass
-    return pkey(os.environ.get("LAB_FROM", ""))
 
 def mkid(con, statement, setting):
     base = slug(statement)

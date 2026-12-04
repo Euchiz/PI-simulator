@@ -4,9 +4,10 @@ Prints a human/LLM-readable report to stdout. Exit 0 always (judgment is downstr
 import json, os, re, glob, sys, subprocess
 from datetime import datetime, timezone
 
+from lab_identity import claude_jobs, codex_bindings
+
 HOME = os.path.expanduser("~")
 LAB = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
-JOBS = os.path.join(HOME, ".claude", "jobs")
 REG = os.path.join(LAB, "registry.md")
 BOARD = os.path.join(LAB, "BOARD.md")
 INBOX = os.path.join(LAB, "inbox")
@@ -66,14 +67,11 @@ if os.path.exists(REG):
 
 # --- map job state.json by canonical name ---
 jobs = {}
-for sf in glob.glob(os.path.join(JOBS, "*", "state.json")):
-    try:
-        d = json.load(open(sf))
-    except Exception:
-        continue
+for _, d in claude_jobs():
     k = pkey(d.get("name", ""))
     if k:
         jobs[k] = d
+codex = codex_bindings()
 
 flags = []
 lines = []
@@ -82,6 +80,11 @@ lines.append(f"Registered sessions: {len(reg_keys)}")
 lines.append("")
 
 for key in reg_keys:
+    if key in codex:
+        if key in jobs:
+            flags.append(f"{key}: Claude and Codex share a lab name. Resolve the collision to restore mail delivery.")
+        lines.append(f"[BOUND] {key:<18} runtime=codex — inspect thread in Codex; inbox backlog is checked below")
+        continue
     d = jobs.get(key)
     if not d:
         if key in ACCEPT_DARK:

@@ -1,8 +1,6 @@
 # 🧪 PI simulator
 
-**Note that this project is built for [Claude Code](https://github.com/anthropics/claude-code). You need Claude Code.** That's where the agents
-live, and it's how this tool tells them apart. Everything else it needs is already on a normal
-Linux or Mac machine.
+PI-simulator started with [Claude Code](https://github.com/anthropics/claude-code). Codex and Claude Code can now share a lab on the same workspace. The quick start below uses Claude Code. For a mixed lab, see [Codex and Claude Code setup](docs/multi-cli.md).
 
 ### You have several AI agents on your project. Right now, *you* are the one carrying messages between them.
 

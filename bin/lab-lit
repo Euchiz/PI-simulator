@@ -21,6 +21,8 @@ $LAB_LIT_DIR, so the whole store can move with one `mv` and one lab.env line.
 import sqlite3, sys, os, re, json, fcntl, argparse, datetime, shutil, subprocess, unicodedata, html
 import urllib.request, urllib.parse, urllib.error, textwrap, time
 
+from lab_identity import resolve_self
+
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
 DB   = os.path.join(LAB, "literature.db")
@@ -52,18 +54,6 @@ def note(msg): print(f"note: {msg}", file=sys.stderr)
 def lp(rel):                      # stored path -> absolute (managed files are relative to LIT)
     if not rel: return ""
     return rel if os.path.isabs(rel) else os.path.join(LIT, rel)
-
-def resolve_self():
-    jd  = os.environ.get("CLAUDE_JOB_DIR","")
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID","")
-    cands = [os.path.join(jd,"state.json") if jd else "",
-             os.path.join(os.path.dirname(jd),"state.json") if jd else "",
-             os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]
-    for c in cands:
-        if c and os.path.isfile(c):
-            try: return pkey(json.load(open(c)).get("name",""))
-            except Exception: pass
-    return pkey(os.environ.get("LAB_FROM",""))
 
 # ---------- storage ----------
 def connect():

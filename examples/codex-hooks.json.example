@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/lab/bin/lab\" startup",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

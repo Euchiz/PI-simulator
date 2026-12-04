@@ -11,10 +11,10 @@ if [ -f "$LAB_HOME/lab.env" ]; then
   else echo "lab: WARNING — $LAB_HOME/lab.env has a syntax error and was IGNORED (values with spaces need quotes). Check: bash -n $LAB_HOME/lab.env" >&2; fi
 fi
 
-# Standalone health job, NOT a Claude session: if launched from one (`lab health` in a
+# Standalone health job: if launched from an agent (`lab health` in a
 # session) don't inherit its identity, or resolve_self would sign the alert with the
 # launcher's name instead of the health job's.
-unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID
+unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
 export PATH="$HOME/.local/bin:$SELF:/usr/local/bin:/usr/bin:/bin"
 TS="$(date +%Y-%m-%d)"
 LOG="$LAB_HOME/HEALTH.md"

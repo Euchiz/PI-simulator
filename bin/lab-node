@@ -15,6 +15,8 @@ set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/lab-common.sh"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 HOSTF="$LAB_HOME/host.json"
+codex_ready=0
+codex_draining=0
 
 PART="${LAB_HOST_PARTITION:-defq}"; CPUS="${LAB_HOST_CPUS:-8}"
 MEM="${LAB_HOST_MEM:-16G}";        TIME="${LAB_HOST_TIME:-45-00:00:00}"
@@ -49,6 +51,8 @@ _reload_config() {
 
 submit() {   # -> job id on stdout. $1 = optional "successor" marker
   local warn_s="${LAB_HOST_WARN_SECONDS:-$(( WARN_H * 3600 ))}"   # seconds override: testing + short rotations
+  local predecessor=""
+  if [ "${1:-}" = successor ]; then predecessor="${SLURM_JOB_ID:-}"; fi
   # GUARD: if the lead is >= the walltime, Slurm fires the signal immediately and the node rotates
   # the moment it starts. Observed with a 6-minute test walltime against the default 8h lead: the
   # job submitted its successor at once. Clamp to half the walltime and say so.
@@ -60,7 +64,7 @@ submit() {   # -> job id on stdout. $1 = optional "successor" marker
   sbatch --parsable --partition="$PART" -c "$CPUS" --mem "$MEM" -t "$TIME" \
          --job-name=lab-node --signal="B:USR1@${warn_s}" \
          -o "$LAB_HOME/node-%j.log" \
-         --wrap="exec env LAB_HOME='$LAB_HOME' bash '$SELF/lab-node' _run" 2>/dev/null
+         --wrap="exec env -u CLAUDE_JOB_DIR -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u CODEX_SESSION_ID -u LAB_FROM LAB_HOME='$LAB_HOME' bash '$SELF/lab-node' _run '$predecessor'" 2>/dev/null
 }
 
 cmd_start() {
@@ -163,6 +167,14 @@ PY
 }
 
 _warn() {   # the pre-termination signal handler
+  codex_draining=1
+  if [ "${LAB_HOST_CODEX:-0}" = 1 ]; then
+    local host_job; host_job=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("job", ""))' "$HOSTF" 2>/dev/null)
+    if [[ "$host_job" =~ ^[0-9]+$ ]]; then
+      mkdir -p "$LAB_HOME/.codex-wakes"
+      touch "$LAB_HOME/.codex-wakes/.paused-$host_job"
+    fi
+  fi
   local lead="${LAB_HOST_WARN_SECONDS:+${LAB_HOST_WARN_SECONDS}s}"; lead="${lead:-~${WARN_H}h}"
   echo "[lab-node] $(date +%T) SIGUSR1 — $lead left. Submitting successor + opening migration."
   _reload_config                 # pick up any retune before submitting the successor
@@ -192,8 +204,8 @@ _force_at_deadline() {
   "$SELF/lab" migrate force --reason "deadline reached; node ends in ${FORCE_H}h" || true
 }
 
-_bootstrap() {   # am I a successor? if so, wait for greenlight and PULL
-  local mid; mid=$(python3 - "$LAB_HOME" "${SLURM_JOB_ID:-}" <<'PY'
+_find_manifest() {
+  python3 - "$LAB_HOME" "${SLURM_JOB_ID:-}" <<'PY'
 import json,os,sys,glob
 lab,job=sys.argv[1:3]
 for d in sorted(glob.glob(os.path.join(lab,"migrate","*")),reverse=True):
@@ -203,19 +215,39 @@ for d in sorted(glob.glob(os.path.join(lab,"migrate","*")),reverse=True):
     if not man.get("finalised") and str(man.get("new_job")) == str(job):
         print(os.path.basename(d)); break
 PY
-)
+}
+
+_bootstrap() {   # am I a successor? if so, wait for greenlight and PULL
+  local predecessor="${1:-}" mid attempt
+  mid="$(_find_manifest)"
+  if [ -n "$predecessor" ]; then
+    # The successor can enter its batch step before the predecessor publishes the manifest.
+    for ((attempt=0; attempt<12 && ${#mid} == 0; attempt++)); do
+      sleep 10
+      mid="$(_find_manifest)"
+    done
+    if [ -z "$mid" ]; then
+      echo "[lab-node] successor manifest missing for predecessor $predecessor; Codex daemon stays off"
+      return 1
+    fi
+  fi
   [ -n "$mid" ] || { echo "[lab-node] not a successor — nothing to pull"; return 0; }
   echo "[lab-node] I am the successor for migration $mid — waiting for greenlight"
   # Greenlight needs BOTH: every session registered closed/forced, AND the OLD JOB GONE.
   # A session that has "wrapped up" still has a live process until its node dies, and `move`
   # refuses to resume while the old process lives (two sessions sharing a lab name eat each
   # other's inbox). Polling on sessions alone would fire early, skip everything, and never retry.
-  local oldjob; oldjob=$(python3 -c "import json;print(json.load(open('$LAB_HOME/migrate/$mid/manifest.json')).get('old_job',''))" 2>/dev/null)
+  local oldjob; oldjob=$(python3 -c "import json;print(json.load(open('$LAB_HOME/migrate/$mid/manifest.json')).get('old_job') or '')" 2>/dev/null)
+  oldjob="${predecessor:-$oldjob}"
   local waited=0 max=$(( (WARN_H + 2) * 3600 ))
   while [ $waited -lt $max ]; do
-    local sessions_ready=0 old_gone=0
+    local sessions_ready=0 old_gone=0 jobs
     "$SELF/lab" migrate status --id "$mid" >/dev/null 2>&1 && sessions_ready=1
-    if [ -z "$oldjob" ] || ! squeue -h -j "$oldjob" >/dev/null 2>&1; then old_gone=1; fi
+    if [ -z "$oldjob" ]; then
+      [ "${LAB_HOST_CODEX:-0}" != 1 ] && old_gone=1
+    elif jobs=$(timeout 20 squeue -h -u "$UID" -o '%i' 2>/dev/null) && ! grep -Fxq -- "$oldjob" <<< "$jobs"; then
+      old_gone=1
+    fi
     if [ "$sessions_ready" = 1 ] && [ "$old_gone" = 1 ]; then
       echo "[lab-node] GREENLIT (sessions drained, old job $oldjob gone) — pulling"
       "$SELF/lab" migrate move --id "$mid" || true
@@ -226,6 +258,7 @@ PY
     sleep 30; waited=$(( waited + 30 ))
   done
   echo "[lab-node] gave up waiting for greenlight after $((max/3600))h — run \`lab migrate move\` by hand"
+  return 1
 }
 
 # --- periodic work, run from the hold loop because compute nodes have no crond ---------------
@@ -277,7 +310,17 @@ _run() {
   # script IS the signalled process, so the trap applies.
   trap '_warn' USR1
   _register
-  _bootstrap
+  if _bootstrap "${1:-}" && [ "${LAB_HOST_CODEX:-0}" = 1 ]; then
+    local codex_bin="${LAB_CODEX_HOST_BIN:-codex}"
+    local start=(app-server daemon start)
+    if [ "${LAB_HOST_CODEX_REMOTE_CONTROL:-0}" = 1 ]; then start=(remote-control start); fi
+    if timeout 30 "$codex_bin" "${start[@]}"; then
+      codex_ready=1
+      "$SELF/lab" roster dispatch-codex || true
+    else
+      echo '[lab-node] Codex daemon did not start; unread mail is still on shared storage'
+    fi
+  fi
   echo "[lab-node] holding the allocation. Attach with: srun --jobid=${SLURM_JOB_ID:-?} --overlap --pty bash"
   # Monitoring follows the lab. memwatch/scanwatch read /proc/meminfo and local /proc — from the
   # login node they would watch an idle machine and report all-clear while the real lab is here.
@@ -286,6 +329,9 @@ _run() {
   while true; do
     sleep 60 & wait $!
     i=$(( i + 1 ))
+    if [ "$codex_ready" = 1 ] && [ "$codex_draining" = 0 ]; then
+      "$SELF/lab" roster dispatch-codex || true
+    fi
     if [ $(( i % 3 )) = 0 ]; then "$SELF/lab-memwatch"  >/dev/null 2>&1 || true; fi
     if [ $(( i % 2 )) = 0 ]; then "$SELF/lab-scanwatch" >/dev/null 2>&1 || true; fi
     if [ $(( i % 5 )) = 0 ]; then _schedule_tick; fi
@@ -298,7 +344,7 @@ case "${1:-}" in
   status) cmd_status;;
   stop)   cmd_stop;;
   rotate) _warn;;
-  _run)   _run;;
+  _run)   _run "${2:-}";;
   _register) _register;;
   *) echo "usage: lab node start|status|enter|rotate|stop"; exit 1;;
 esac

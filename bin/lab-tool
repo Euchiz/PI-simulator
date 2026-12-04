@@ -10,7 +10,9 @@ Sibling of `lab data` (datasets) — same NFS-safe design: writes take an flock 
 rollback-journal (NOT WAL); reads are live + FTS5; render/export/audit are cron/on-demand,
 never on the write path. `audit` stat()s each path (never walks a tree).
 """
-import sqlite3, sys, os, re, csv, json, fcntl, argparse, datetime
+import sqlite3, sys, os, re, csv, fcntl, argparse, datetime
+
+from lab_identity import pkey, resolve_self
 
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -31,24 +33,10 @@ WRITE_COLS = ["name","kind","path","invocation","env","description","example","t
 VERIFY_STALE_DAYS = int(os.environ.get("LAB_TOOL_VERIFY_STALE_DAYS", "90"))
 
 def now():  return datetime.datetime.now().isoformat(timespec="seconds")
-def pkey(s):
-    return re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:50]
 def _stale(vat):   # a verification older than the threshold carries false confidence
     if not vat: return False
     try: return (datetime.datetime.now() - datetime.datetime.fromisoformat(vat)).days > VERIFY_STALE_DAYS
     except Exception: return False
-
-def resolve_self():
-    jd  = os.environ.get("CLAUDE_JOB_DIR","")
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID","")
-    cands = [os.path.join(jd,"state.json") if jd else "",
-             os.path.join(os.path.dirname(jd),"state.json") if jd else "",
-             os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]
-    for c in cands:
-        if c and os.path.isfile(c):
-            try: return pkey(json.load(open(c)).get("name",""))
-            except Exception: pass
-    return pkey(os.environ.get("LAB_FROM",""))
 
 def connect():
     con = sqlite3.connect(DB, timeout=30)

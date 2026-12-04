@@ -10,6 +10,9 @@ decisions/
 .watch/
 .work/
 .roster.tsv
+.codex-roster.json
+.codex-roster.lock
+.codex-wakes/
 registry.md
 BOARD.md
 DATASETS.md

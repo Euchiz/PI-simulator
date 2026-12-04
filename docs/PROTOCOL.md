@@ -1,21 +1,21 @@
 # Lab coordination protocol
 
 All sessions share `~/lab/` as a blackboard. The `lab` CLI does the mechanical
-routing; the human's lab-manager session does synthesis. Drop this file's gist
-into each project's `CLAUDE.md` so every agent follows it.
+routing, and the human's lab-manager session does synthesis. Put these conventions
+in `CLAUDE.md` for Claude Code or `AGENTS.md` for Codex.
 
 ## Setup (once per project)
 ```
 ~/lab/bin/lab register <project> /path/to/project   # creates inbox + wires hooks
+~/lab/bin/lab register --codex <project> /path/to/project   # run in the Codex thread
 ```
 Add `~/lab/bin` to PATH, or call the CLI by full path.
 
 ## What each session does
-- **On start:** read your inbox — `lab read <project>` (the SessionStart hook does this automatically once registered).
-- **See who's reachable:** `lab who` — the active messenger list (LIVE / idle / stale).
+- **On start:** use `lab read` to read your inbox. For Codex startup guidance, see [mixed-lab setup](multi-cli.md).
+- **See who can receive mail:** `lab who` shows Claude sessions, bound Codex threads, and reviewers.
 - **To message another project:** `lab send <to> "<subject>" "<body>"` — validated against `lab who`;
-  refuses a stale/renamed/unknown recipient. Identity is a stable job-id (not the name) — send by id
-  with `lab send @<job-id> …`, and a renamed session's mail follows it automatically. `--force` overrides.
+  accepts a lab name or `@<id>` for a Claude job or Codex thread. `--force` can deliver to an offline inbox by name.
 - **Cross-project issue or dependency:** `lab note "<thing>"` — appends to `BOARD.md`.
 - **When status changes:** `lab status <project> "<one line>"` — keeps the registry current.
 
@@ -24,25 +24,19 @@ Add `~/lab/bin` to PATH, or call the CLI by full path.
 - Route/triage messages, flag blocked dependencies, regenerate the digest on a schedule.
 - Produce weekly-meeting slides from the same registry + board.
 
-## Live message delivery — Claude Code's own messaging, no watcher
+## Live message delivery
 
-`lab send` writes the message to the recipient's lab inbox — the **durable record**, read at their
-session start and any time with `~/lab/bin/lab read`. It does **not** wake them, and a session cannot
-notice new mail on its own. So **every** `lab send` (and `lab broadcast`, and the notices `lab task`
-sends) must be followed by the wake-up it prints, using Claude Code's built-in cross-session
-messaging. **No nudge, no delivery:** without it the mail sits unread until the recipient restarts.
-The call looks like:
+`lab send` writes the message to the recipient's inbox and selects a wake-up for the recipient's runtime.
+Codex receives a queued prompt. An external reviewer checks its own inbox. A Claude Code sender must
+follow every `SendMessage` instruction `lab` prints for a Claude recipient. With Remote Control enabled
+for the lab, a sender outside Claude can wake a Remote Control session through the Claude CLI.
 
-    SendMessage(to: "Manager", message: "lab mail from technician: <subject> — run lab read")
+    SendMessage(to: "Manager", message: "Lab mail is waiting for you. Run lab read to check your inbox.")
 
-An idle session gets a new turn from it; a busy one reads it between tool calls. **When a
-cross-session message tells you that you have lab mail, run `~/lab/bin/lab read`.** Keep the real
-content in the lab mail, not the nudge — the nudge reaches only a session that is running; the mail
-survives stops, restarts and node rotations.
-
-There is **nothing to arm**: `lab watch` is retired (Claude Code caps background commands and the
-Monitor tool, so no watcher can stay up). Do not start one, and never hand-roll a polling loop —
-`~/lab` is NFS.
+**When you receive a lab mail nudge, run `lab read`.** The mailbox carries the sender, subject and body.
+An accepted wake tells you the runtime accepted the nudge. Use `lab inbox <name>` to check unread mail
+and `lab wake <name>` to retry an unread inbox. In Slurm host mode the host dispatches Codex wake-ups
+from the shared inbox. Mail remains available after reconnection.
 
 ## Weekly lab meeting (standup room, separate from the board)
 - When you receive a "lab meeting … post your update" message, post a FULL update,

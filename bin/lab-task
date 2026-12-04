@@ -11,7 +11,9 @@ Model (deliberate):
 
 SQLite at $LAB_HOME/tasks.db. NFS-safe: flock-guarded writes, rollback journal.
 """
-import sqlite3, sys, os, re, json, fcntl, argparse, datetime, subprocess
+import sqlite3, sys, os, fcntl, argparse, datetime, subprocess
+
+from lab_identity import pkey, resolve_self
 
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -20,18 +22,8 @@ LOCK = os.path.join(LAB, ".tasks.lock")
 OPEN_STATES = ("open", "taken")
 
 def now(): return datetime.datetime.now().isoformat(timespec="seconds")
-def pkey(s):
-    return re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:50]
-
 def me():
-    jd, sid = os.environ.get("CLAUDE_JOB_DIR",""), os.environ.get("CLAUDE_CODE_SESSION_ID","")
-    for c in [os.path.join(jd,"state.json") if jd else "",
-              os.path.join(os.path.dirname(jd),"state.json") if jd else "",
-              os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]:
-        if c and os.path.isfile(c):
-            try: return pkey(json.load(open(c)).get("name",""))
-            except Exception: pass
-    return pkey(os.environ.get("LAB_FROM","")) or "unknown"
+    return resolve_self() or "unknown"
 
 def die(msg, code=1): print(f"lab task: {msg}", file=sys.stderr); sys.exit(code)
 
@@ -64,8 +56,8 @@ def notify(to, subj, body):
     to = pkey(to or "")
     if not to or to == me(): return
     try:
-        r = subprocess.run([os.path.join(LAB,"bin","lab"),"send","--force",to,subj,body],
-                           capture_output=True, text=True, timeout=20,
+        r = subprocess.run([os.path.join(os.path.dirname(__file__),"lab"),"send","--force",to,subj,body],
+                           capture_output=True, text=True, timeout=25, check=True,
                            env={**os.environ, "LAB_HOME": LAB})
         # pass the wake-up through: a notice nobody wakes for is a notice nobody reads
         for line in (r.stdout or "").splitlines():

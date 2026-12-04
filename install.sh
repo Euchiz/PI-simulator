@@ -7,6 +7,7 @@ mkdir -p "$DEST"
 n=0
 for f in "$SELF"/bin/*; do
   [ -f "$f" ] || continue
+  [[ "$f" == *.py ]] && continue   # modules are imported beside the symlinked commands
   chmod +x "$f"
   ln -sf "$f" "$DEST/$(basename "$f")"
   n=$((n+1))

@@ -28,12 +28,9 @@ name:
 
 ## 2. Live delivery — nothing to arm
 
-There is no watcher any more (`lab watch` is retired; Claude Code caps background commands and
-Monitor). Mail lands in the lab inbox and `lab read` (step 1) already consumed it. Live wake-ups use
-Claude Code's own cross-session messaging: when another session sends you a "lab mail …" nudge,
-run `~/lab/bin/lab read`. After EVERY `lab send` / `lab broadcast` you make, make the `SendMessage`
-call(s) it prints — sessions cannot see new mail on their own, so no nudge means no delivery. Do not
-start a watcher or a polling loop.
+Mail lands in the lab inbox. When you receive a lab mail nudge, run `~/lab/bin/lab read`.
+After `lab send` or `lab broadcast`, issue every `SendMessage` call that the command prints.
+The lab routes Codex wake-ups automatically. An unread recipient's wake-up can be retried with `lab wake <name>`.
 
 ## 3. Self-check the lab system
 
@@ -42,7 +39,7 @@ Report anything that fails; stay quiet about what passes.
 | check | command | what is wrong if it fails |
 |---|---|---|
 | identity resolves | `lab name` | mail is queuing into nobody's inbox |
-| deployed CLI matches source | `cd ~/PI-simulator && git fetch -q && git status -sb \| head -1`, then `for f in bin/*; do cmp -s "$f" ~/lab/bin/$(basename $f); done` | agents are running a stale `lab`; redeploy with `cp` |
+| deployed CLI matches its release source | `cd ~/PI-simulator && git status -sb \| head -1`, then `for f in bin/*; do [ -f "$f" ] && cmp -s "$f" ~/lab/bin/$(basename "$f") || printf '%s\n' "$f"; done` | report the mismatches to the lab operator for deployment review |
 | scheduled work is running | `lab node status`, then `ls ~/lab/.host-cron/ \| grep "$(date +%F)"` | daily maintenance, the registries and the meeting cadence ride the **host job**, not cron — compute nodes have no crond. Today's stamps missing + host job down = nothing is refreshing. **Do NOT check `crontab` for maint entries — they were deliberately removed** |
 | external reviewers | `lab ext` | codex/agy down. Their keepalive is cron on a **login node**, so this cannot be fixed from the host job — it needs someone on a login node |
 | registries reachable | `lab claim find x >/dev/null; lab data list \| head -1; lab tool list \| head -1; lab lit list \| head -1` | a DB is locked or corrupt |
