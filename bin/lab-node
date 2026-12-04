@@ -67,7 +67,16 @@ submit() {   # -> job id on stdout. $1 = optional "successor" marker
          --wrap="exec env -u CLAUDE_JOB_DIR -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u CODEX_SESSION_ID -u LAB_FROM LAB_HOME='$LAB_HOME' bash '$SELF/lab-node' _run '$predecessor'" 2>/dev/null
 }
 
+_check_codex_host_bin() {
+  local codex_bin="${LAB_CODEX_HOST_BIN:-}"
+  if [[ "$codex_bin" != /* || ! -f "$codex_bin" || ! -x "$codex_bin" ]]; then
+    echo '[lab-node] LAB_HOST_CODEX requires LAB_CODEX_HOST_BIN to point to an executable at an absolute path' >&2
+    return 1
+  fi
+}
+
 cmd_start() {
+  if [ "${LAB_HOST_CODEX:-0}" = 1 ]; then _check_codex_host_bin || return; fi
   if [ -f "$HOSTF" ]; then
     local j; j=$(python3 -c "import json;print(json.load(open('$HOSTF')).get('job',''))" 2>/dev/null)
     if [ -n "$j" ] && squeue -h -j "$j" >/dev/null 2>&1; then
@@ -311,10 +320,9 @@ _run() {
   trap '_warn' USR1
   _register
   if _bootstrap "${1:-}" && [ "${LAB_HOST_CODEX:-0}" = 1 ]; then
-    local codex_bin="${LAB_CODEX_HOST_BIN:-codex}"
     local start=(app-server daemon start)
     if [ "${LAB_HOST_CODEX_REMOTE_CONTROL:-0}" = 1 ]; then start=(remote-control start); fi
-    if timeout 30 "$codex_bin" "${start[@]}"; then
+    if _check_codex_host_bin && timeout 30 "$LAB_CODEX_HOST_BIN" "${start[@]}"; then
       codex_ready=1
       "$SELF/lab" roster dispatch-codex || true
     else

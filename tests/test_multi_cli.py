@@ -83,7 +83,6 @@ sys.exit(int(os.environ.get('TEST_CLI_EXIT', '0')))
         manual = self.run_lab("send", "technician", "manual", "first", CODEX_THREAD_ID=THREAD)
         self.assertIn('SendMessage(to: "Technician"', manual.stdout)
         self.assertFalse(self.calls())
-        self.write_claude_state(updated="2020-01-01T00:00:00+00:00")
         remote = self.run_lab("send", "technician", "remote", "second", CODEX_THREAD_ID=THREAD,
                               LAB_CLAUDE_REMOTE_WAKE="1")
         self.assertIn("wake-up accepted", remote.stdout)
@@ -92,6 +91,20 @@ sys.exit(int(os.environ.get('TEST_CLI_EXIT', '0')))
         self.assertEqual(call[-2:], ["--cloud", "cse_test"])
         read = self.run_lab("read", CLAUDE_JOB_DIR=str(self.claude_job)).stdout
         self.assertEqual(read.count("from: coder"), 2)
+
+    def test_stale_claude_bridge_requires_an_explicit_force_send(self):
+        self.write_claude_state(updated="2020-01-01T00:00:00+00:00")
+        env = dict(CODEX_THREAD_ID=THREAD, LAB_CLAUDE_REMOTE_WAKE="1")
+        rejected = self.run_lab("send", "technician", "stale", "should refuse", check=False, **env)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("stale", rejected.stderr)
+        self.assertIn("stale", next(line for line in self.run_lab("who", **env).stdout.splitlines()
+                                    if "technician" in line))
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.inbox("technician").exists())
+        self.run_lab("send", "--force", "technician", "explicit", "can be queued", **env)
+        self.assertEqual(len(list(self.inbox("technician").glob("*.md"))), 1)
+        self.assertEqual(len(self.calls()), 1)
 
     def test_failed_and_warned_wakes_leave_mail_and_retry_does_not_copy_it(self):
         result = self.run_lab("send", "coder", "daemon down", "mail survives", TEST_CLI_EXIT="1")
@@ -171,6 +184,14 @@ sys.exit(int(os.environ.get('TEST_CLI_EXIT', '0')))
         self.assertIn("GREENLIT", result.stdout)
         self.assertGreaterEqual(int((self.home / "scheduler-checks").read_text()), 3)
         self.assertEqual(self.calls(), [["codex", "app-server", "daemon", "start"]])
+
+    def test_managed_host_rejects_unpinned_binary_before_submission(self):
+        for binary in ("", "codex", str(self.root / "missing")):
+            with self.subTest(binary=binary):
+                result = self.run_lab("node", "start", check=False, LAB_HOST_CODEX="1", LAB_CODEX_HOST_BIN=binary)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("LAB_CODEX_HOST_BIN", result.stderr)
+                self.assertFalse((self.home / "host.json").exists())
 
 
 if __name__ == "__main__":

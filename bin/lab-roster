@@ -68,7 +68,7 @@ def claude_rows(live):
         lv = bool(live.get(key))
         bridge = claude_bridge(d)
         rows.append(dict(key=key, jid=jid, state=d.get("state","?"), mins=mins, live=lv,
-                         valid=lv or bool(bridge) or (mins is not None and mins <= IDLE_MIN), kind="claude",
+                         valid=lv or (mins is not None and mins <= IDLE_MIN), kind="claude",
                          updated=updated, name=d["name"], bridge=bridge))
     return rows
 
@@ -96,8 +96,6 @@ def tag(r):
         t = "bound"
     elif r["kind"] == "conflict":
         t = "collision"
-    elif r.get("bridge") and not r["live"] and (r["mins"] is None or r["mins"] > IDLE_MIN):
-        t = "remote"
     else:
         t = "LIVE" if r["live"] else ("idle" if r["valid"] else "stale")
     m = "?" if r["mins"] is None else (f"{r['mins']}m" if r["mins"] < 120 else f"{r['mins']//60}h")
@@ -111,7 +109,7 @@ def print_targets(rs, f=sys.stderr):
 
 def cmd_who():
     rs = roster()
-    print("Messenger list  (✗ = stale Claude session; bound = Codex thread; remote = Claude Remote Control):")
+    print("Messenger list  (✗ = stale Claude session; bound = Codex thread):")
     for r in rs:
         t,m = tag(r); mark = "  " if r["valid"] else " ✗"
         print(f" {mark} {r['key']:<26} @{r['jid']:<10} {t:<5} {m:>4} ago   {r['state']}")
@@ -193,7 +191,7 @@ def _run_wake(key, command):
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
-        print(f"⚠ '{key}': wake-up outcome unknown. Check the inbox before retrying with lab wake.")
+        print(f"⚠ '{key}': wake-up outcome unknown. Check the existing mail before retrying the wake with lab wake.")
         return 2
     except OSError:
         print(f"⚠ '{key}': wake-up unavailable. Mail remains queued in the lab inbox.")
