@@ -116,6 +116,26 @@ class MigrateScope(unittest.TestCase):
         self.assertIn("departing lab host", result.stderr)
         self.assertEqual(self.stopped(), [])
 
+    def test_move_refuses_legacy_rows_and_requires_successful_slurm_lookup(self):
+        self.migrate("start", "--id", "pilot", "--new-job", "9999", "--no-notify", job="4242")
+        status = self.lab / "migrate" / "pilot" / "status"
+        legacy = json.loads((status / "alpha.json").read_text())
+        del legacy["scope_node"]
+        del legacy["scope_job"]
+        legacy.update(agent="beta", short_id="bbbb2222", session_id="sid-beta")
+        (status / "beta.json").write_text(json.dumps(legacy))
+        fake_squeue = self.root / "bin" / "squeue"
+        fake_squeue.write_text("#!/bin/sh\nexit 1\n")
+        fake_squeue.chmod(0o700)
+        result = self.migrate("move", "--id", "pilot", "--dry-run", job="9999")
+        self.assertIn("UNVERIFIED", result.stdout)
+        self.assertIn("alpha", result.stdout)
+        self.assertNotIn("beta", result.stdout)
+        fake_squeue.write_text("#!/bin/sh\nexit 0\n")
+        result = self.migrate("move", "--id", "pilot", "--dry-run", job="9999")
+        self.assertIn("WOULD MOVE", result.stdout)
+        self.assertNotIn("beta", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
