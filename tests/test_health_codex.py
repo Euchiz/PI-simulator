@@ -64,6 +64,11 @@ class CodexHealth(unittest.TestCase):
         _, flags = self.check()
         self.assertIn("Codex daemon: expected on host", flags)
 
+    def test_cli_failure_reports_the_probe_exit_code(self):
+        self.stub.write_text("#!/bin/sh\nexit 127\n")
+        _, flags = self.check()
+        self.assertIn("probe exited 127", flags)
+
     def test_version_mismatch_is_reported_not_flagged(self):
         self.daemon("running", "0.173.0", "0.174.0")
         section, flags = self.check()

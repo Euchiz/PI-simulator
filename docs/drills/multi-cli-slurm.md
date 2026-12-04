@@ -1,7 +1,8 @@
 # Drill: mixed Codex + Claude lab across a Slurm rotation
 
-Status: **prepared, not run.** Nothing here is submitted until Zac confirms the resource request
-and codex-framework and technician have settled the isolation details below.
+The isolated rollout ran successfully across two Slurm allocations. It verified cross-node Codex mail, a Claude acknowledgment, Claude session migration, Codex thread reconnection with its original context, and delivery of mail queued during the handoff. The successor's health check also reported an intentional daemon stop and issued a notice signed `lab-health`.
+
+The run used a separate compute node for the sender. Mobile or desktop reconnection and a login-node sender were outside that run. Use the checklist below for a repeat drill.
 
 ## What it must prove
 
@@ -26,7 +27,7 @@ and codex-framework and technician have settled the isolation details below.
 | the deployed CLI | testing a moving worktree | copy `bin/` from ONE pinned commit into the sandbox (`$LAB_HOME/bin`), so the drill tests exactly what would be merged |
 | Codex state and daemon endpoint | the drill daemon must not touch the real app-server or its threads | codex-framework's side: its own Codex home and socket, and disposable threads bound only in the sandbox |
 | Claude job records (`~/.claude/jobs`) | a pilot Claude session is visible to the live roster, which reads job records globally | name pilots `drill-*`; after the drill they show as stale rows in the live `lab who` until archived. Acceptable, or archive them in teardown |
-| scheduled jobs inside the sandbox host job | `lab-daily` calls the headless judge (`claude -p`) once per day | one judge call per sandbox host job; acceptable |
+| scheduled jobs inside the sandbox host job | `lab-daily` can call a headless judge or deliver to a configured recipient | Set `LAB_JUDGE=0` for ordinary drill work. For the alert test, use a disposable judge and choose a sandbox recipient explicitly |
 
 ## Resources (to confirm with Zac)
 
@@ -41,6 +42,8 @@ recorded sandbox predecessor. Verify both job IDs in the sandbox migration manif
 The successor waits until Slurm confirms the predecessor is gone.
 
 ## Steps (Slurm and Claude side; codex-framework drives the Codex side)
+
+For a pilot launched from another Slurm allocation, set step memory explicitly and use `--cpu-bind=none` if the caller's CPU binding cannot apply on the target node. The verified drill used `--overlap --cpus-per-task=1 --mem=1G --cpu-bind=none`.
 
 0. **Prepare:** `lab init` the sandbox; copy the pinned `bin/`; write the sandbox `lab.env`:
    `LAB_HOST_CODEX=1`, `LAB_CODEX_HOST_BIN=<absolute path, daemon version>`, `LAB_CLAUDE_REMOTE_WAKE=1`,
