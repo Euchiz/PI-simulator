@@ -227,6 +227,73 @@ else:
     except Exception as e:
         lines.append(f"  (literature db unreadable: {type(e).__name__})")
 
+# --- Codex host daemon: with LAB_HOST_CODEX=1 the host job runs it and dispatches Codex wake-ups ---
+# Two signals, because the daemon can only be asked from its own node:
+#   1. on the host node, ask the daemon itself; not running = a flag (wakes are not delivered)
+#   2. from any node, mail for a bound thread that THIS host job never dispatched, older than
+#      LAB_CODEX_DISPATCH_STALE_H = dispatch is broken, whatever the reason. Mail it did dispatch but
+#      nobody has read yet is ordinary inbox backlog, reported above.
+# Quiet while the host job drains for a rotation (.paused-<job>): that gap is expected.
+codex_bound = codex_bindings()
+host_codex = os.environ.get("LAB_HOST_CODEX", "0") == "1"
+if codex_bound or host_codex:
+    lines.append("")
+    lines.append("Codex host daemon:")
+    claude_keys = {pkey(state.get("name", "")) for _, state in claude_jobs()}
+    for key in sorted(set(codex_bound) & claude_keys):
+        flags.append(f"Codex binding '{key}' collides with a Claude session name — its mail is held until "
+                     f"one is renamed or `lab roster unbind {key}`")
+    if not host_codex:
+        lines.append(f"  off (LAB_HOST_CODEX is not 1): {len(codex_bound)} bound thread(s) are woken directly, "
+                     "which only works from the node running their daemon")
+    else:
+        try:
+            host = json.load(open(os.path.join(LAB, "host.json")))
+        except Exception:
+            host = {}
+        hjob, hnode = str(host.get("job") or ""), host.get("node") or ""
+        paused = bool(hjob) and os.path.exists(os.path.join(LAB, ".codex-wakes", f".paused-{hjob}"))
+        if hnode and os.uname().nodename == hnode:   # same test dispatch uses
+            cbin = os.environ.get("LAB_CODEX_HOST_BIN") or "codex"
+            try:
+                out = subprocess.run([cbin, "app-server", "daemon", "version"],
+                                     capture_output=True, text=True, timeout=25).stdout.strip()
+                info = json.loads(out.splitlines()[-1]) if out else {}
+            except Exception as e:
+                info = {"status": f"probe failed: {type(e).__name__}"}
+            st = info.get("status") or "unknown"
+            cli, srv = info.get("cliVersion"), info.get("appServerVersion")
+            lines.append(f"  {hnode} (host job {hjob}): {st}"
+                         + (f" · lab CLI {cli}, daemon {srv}" if srv else "")
+                         + (" · draining for rotation" if paused else ""))
+            if st != "running" and not paused:
+                flags.append(f"Codex daemon: expected on host {hnode} (LAB_HOST_CODEX=1) but its status is '{st}' — "
+                             f"Codex wake-ups are not being delivered; see the host job log for `app-server daemon start`")
+            elif cli and srv and cli != srv:
+                lines.append(f"  version mismatch: the lab's CLI is {cli} but the daemon runs {srv} — "
+                             "pin LAB_CODEX_HOST_BIN to the daemon's version")
+        else:
+            lines.append(f"  runs on {hnode or '?'} (host job {hjob or '?'}): not verifiable from "
+                         f"{os.uname().nodename}; dispatch is checked below")
+        stale_h = float(os.environ.get("LAB_CODEX_DISPATCH_STALE_H", "3"))
+        for key in sorted(codex_bound):
+            if key in claude_keys:
+                continue                                    # held by the collision, flagged above
+            files = glob.glob(os.path.join(INBOX, key, "*.md"))
+            if not files:
+                continue
+            oldest_h = max((age_h(datetime.fromtimestamp(os.path.getmtime(f), timezone.utc)) or 0) for f in files)
+            try:
+                marker = json.load(open(os.path.join(LAB, ".codex-wakes", key)))
+            except Exception:
+                marker = {}
+            if marker.get("job") == hjob and {os.path.basename(f) for f in files} <= set(marker.get("files", [])):
+                continue                                    # woken by this host job: plain backlog from here
+            lines.append(f"  {key}: {len(files)} unread (oldest {fmt_age(oldest_h)}), not yet dispatched by host job {hjob or '?'}")
+            if oldest_h > stale_h and not paused:
+                flags.append(f"Codex dispatch: mail for '{key}' is {fmt_age(oldest_h)} old and host job {hjob or '?'} "
+                             "never woke the thread — the daemon is down or dispatch is failing")
+
 # --- external reviewers (codex, …): daemon liveness + error counters ---
 # Not project sessions, so they're absent from the registry — checked separately here.
 lines.append("")
