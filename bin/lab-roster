@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 from lab_identity import (
     CODEX_ROSTER, LAB, claude_jobs, claude_name, codex_bindings, pkey,
@@ -206,9 +207,14 @@ def _run_wake(key, command):
     return 0
 
 
-def codex_wake(key, thread):
+def notice_text(token):
+    return (f"Lab mail notification {token}. Run lab read --notice. "
+            "If the mail was already collected, continue without reporting an empty inbox.")
+
+
+def codex_wake(key, thread, token):
     command = [os.environ.get("LAB_CODEX_HOST_BIN") or "codex", "queue", "--thread", thread,
-               "--resume", "--message", NUDGE]
+               "--resume", "--message", notice_text(token)]
     if remote := os.environ.get("LAB_CODEX_QUEUE_REMOTE"):
         command.extend(("--remote", remote))
         if token_env := os.environ.get("LAB_CODEX_QUEUE_TOKEN_ENV"):
@@ -220,6 +226,59 @@ def _wake_dir():
     folder = LAB / ".codex-wakes"
     folder.mkdir(exist_ok=True)
     return folder
+
+
+def read_marker(path):
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def notify_codex(key, thread, job=None, retry=False):
+    inbox = LAB / "inbox" / key
+    marker = _wake_dir() / key
+    with (inbox / ".read.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        files = {f.name for f in inbox.glob("*.md")}
+        if not files:
+            return 0
+        old = read_marker(marker)
+        same_batch = (old.get("thread") == thread and old.get("job") == job
+                      and bool(old.get("token")) and not files.isdisjoint(old.get("files", [])))
+        token = old["token"] if same_batch else uuid.uuid4().hex
+        retry_uncertain = (old.get("uncertain") and not files.issubset(old["files"]))
+        should_queue = not same_batch or retry or old.get("retry") or retry_uncertain
+        if should_queue:
+            result = codex_wake(key, thread, token)
+            if result == 1:
+                return result
+        else:
+            result = 2 if old.get("uncertain") else 0
+        record = dict(job=job, thread=thread, files=sorted(files), token=token)
+        if result == 2:
+            record["uncertain"] = True
+        if record != old:
+            write_json(marker, record)
+        return result
+
+
+def acknowledge_codex(key):
+    # The consuming reader holds the same inbox lock as notify_codex.
+    marker = LAB / ".codex-wakes" / key
+    old = read_marker(marker)
+    token = old.get("token")
+    if not token or old.get("thread") != codex_bindings().get(key):
+        return
+    if any((LAB / "inbox" / key / name).is_file() for name in old["files"]):
+        return
+    from lab_codex_queue import cancel_notice
+    try:
+        cancel_notice(old["thread"], notice_text(token))
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        print(f"lab: queue cleanup unavailable ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    marker.unlink(missing_ok=True)
 
 
 def dispatch_codex_mail():
@@ -239,26 +298,12 @@ def dispatch_codex_mail():
                 return 0
             if row["kind"] != "codex":
                 continue
-            key = row["key"]
-            files = {p.name for p in (LAB / "inbox" / key).glob("*.md")}
-            if not files:
-                continue
-            marker = folder / key
-            try:
-                previous = json.loads(marker.read_text())
-            except (OSError, ValueError):
-                previous = {}
-            same_target = previous.get("job") == job and previous.get("thread") == row["jid"]
-            if same_target and files.issubset(previous.get("files", [])):
-                continue
-            # Retry a rejected wake on the next host tick. For accepted or uncertain
-            # outcomes, only new mail or an explicit retry produces another nudge.
-            if codex_wake(key, row["jid"]) != 1:
-                write_json(marker, dict(job=job, thread=row["jid"], files=sorted(files)))
+            if any((LAB / "inbox" / row["key"]).glob("*.md")):
+                notify_codex(row["key"], row["jid"], job)
     return 0
 
 
-def cmd_wake(key):
+def cmd_wake(key, retry=False):
     key = pkey(key)
     row = next((r for r in roster() if r["key"] == key), None)
     if row is None:
@@ -274,7 +319,7 @@ def cmd_wake(key):
         if os.environ.get("LAB_HOST_CODEX") == "1":
             print(f"↪ '{key}': the lab host will dispatch the wake-up.")
             return 0
-        return codex_wake(key, row["jid"])
+        return notify_codex(key, row["jid"], retry=retry)
 
     native = bool(claude_name())
     bridge = row["bridge"]
@@ -316,8 +361,17 @@ elif cmd == "retry" and len(sys.argv) == 3:
         folder = _wake_dir()
         with (folder / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            (folder / key).unlink(missing_ok=True)
-    sys.exit(cmd_wake(key))
+            with (LAB / "inbox" / key / ".read.lock").open("a") as inbox_lock:
+                fcntl.flock(inbox_lock, fcntl.LOCK_EX)
+                marker = folder / key
+                old = read_marker(marker)
+                if old:
+                    write_json(marker, dict(old, retry=True))
+    sys.exit(cmd_wake(key, retry=True))
+elif cmd == "ack-codex" and len(sys.argv) == 3:
+    key = pkey(sys.argv[2])
+    if key and key == resolve_self():
+        sys.exit(acknowledge_codex(key))
 elif cmd == "dispatch-codex": sys.exit(dispatch_codex_mail())
 elif cmd == "codex-bound" and len(sys.argv) == 3: sys.exit(pkey(sys.argv[2]) not in codex_bindings())
 elif cmd == "check-inbox" and len(sys.argv) == 3:

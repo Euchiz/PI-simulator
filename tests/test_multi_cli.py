@@ -7,11 +7,38 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+from unittest.mock import Mock
 import unittest
 
 
 LAB = Path(__file__).resolve().parents[1] / "bin" / "lab"
 THREAD = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+
+
+class QueueCleanup(unittest.TestCase):
+    def test_only_exact_single_input_notices_are_removed_across_pages(self):
+        sys.path.insert(0, str(LAB.parent))
+        self.addCleanup(sys.path.pop, 0)
+        from lab_codex_queue import withdraw_pending
+
+        text = "exact lab notice"
+        notice = {"type": "text", "text": text}
+        def entry(item_id, *inputs):
+            return {"id": item_id, "input": list(inputs)}
+
+        first = [entry("notice", notice), entry("edited", dict(notice, text=text + "!")),
+                 entry("mixed", notice, {"type": "image"}), entry("other", dict(notice, text="hello"))]
+        pages = [{"data": first, "nextCursor": "next"},
+                 {"data": [entry("retry", notice)], "nextCursor": None}]
+        sock = Mock()
+        responses = [{}, *pages, {"deleted": True}, {"deleted": False}]
+        sock.recv.side_effect = [json.dumps({"id": i, "result": r}) for i, r in enumerate(responses, 1)]
+        withdraw_pending(sock, THREAD, text)
+        requests = [json.loads(call.args[0]) for call in sock.send.call_args_list]
+        self.assertEqual([r["params"]["queuedSubmissionId"] for r in requests
+                          if r["method"] == "thread/queue/delete"], ["notice", "retry"])
+        self.assertEqual(requests[3]["params"]["cursor"], "next")
 
 
 class MixedLab(unittest.TestCase):
@@ -30,7 +57,7 @@ class MixedLab(unittest.TestCase):
         for key in ("CLAUDE_JOB_DIR", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
                     "LAB_FROM", "SLURM_JOB_ID", "LAB_CODEX_QUEUE_REMOTE", "LAB_CODEX_QUEUE_TOKEN_ENV"):
             self.env.pop(key, None)
-        self.env.update(LAB_HOME=str(self.home), CLAUDE_CONFIG_DIR=str(config),
+        self.env.update(CODEX_HOME=str(self.root / "codex-home"), LAB_HOME=str(self.home), CLAUDE_CONFIG_DIR=str(config),
                         LAB_HOST_CODEX="0", LAB_CLAUDE_REMOTE_WAKE="0",
                         TEST_CLI_CALLS=str(self.calls_path))
         stub = '''#!/usr/bin/env python3
@@ -135,6 +162,17 @@ sys.exit(int(os.environ.get('TEST_CLI_EXIT', '0')))
             results = pool.map(lambda i: self.run_lab("send", "coder", "same", f"message {i}"), range(4))
             list(results)
         self.assertEqual(len(list(self.inbox("coder").glob("*.md"))), 4)
+        self.assertEqual(len(self.calls()), 1)
+        first_notice = self.calls()[0][-1]
+        self.assertIn("lab read --notice", first_notice)
+        self.run_lab("wake", "coder")
+        self.assertEqual(self.calls()[1][-1], first_notice)
+        read = self.run_lab("read", CODEX_THREAD_ID=THREAD)
+        self.assertEqual(read.stdout.count("subject: same"), 4)
+        late = self.run_lab("read", "--notice", CODEX_THREAD_ID=THREAD)
+        self.assertIn("already collected", late.stdout)
+        self.run_lab("send", "coder", "next batch", "new mail")
+        self.assertNotEqual(self.calls()[-1][-1], first_notice)
 
     def test_slurm_dispatch_only_on_host_and_resets_on_new_host_job(self):
         self.run_lab("send", "coder", "from another node", "check the inbox", LAB_HOST_CODEX="1")

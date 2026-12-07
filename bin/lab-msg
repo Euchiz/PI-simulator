@@ -92,6 +92,8 @@ cmd_inbox() {
 cmd_read() {
   ensure_init
   reconcile_self   # if this session was renamed, its mail follows it before we read
+  local notice=0
+  if [ "${1:-}" = "--notice" ]; then notice=1; shift; fi
   local self; self="$(pkey "$(resolve_self || true)")"
   local n; n="$(pkey "${1:-$self}")"; [ -n "$n" ] || die "usage: lab read <project>"
   # Only CONSUME your OWN inbox. Reading someone ELSE's inbox PEEKS (shows, leaves unread): on
@@ -124,8 +126,16 @@ cmd_read() {
     local keep=""; for f in "$INBOX/$n"/*.md; do [ -e "$f" ] && keep+="$(basename "$f")"$'\n'; done
     printf '%s' "$keep" > "$INBOX/$n/.watch-announced"
   fi
-  if [ "$consume" = 1 ]; then exec {lock}>&-; fi
-  if [ "$any" != 1 ]; then echo "[$n] inbox empty"
+  if [ "$consume" = 1 ]; then
+    if [ -f "$LAB_HOME/.codex-wakes/$n" ]; then
+      if ! timeout 5 "${LAB_CODEX_QUEUE_PYTHON:-python3}" "$SELF/lab-roster" ack-codex "$n"; then
+        echo "lab: could not withdraw the queued Codex notice; inbox read completed." >&2
+      fi
+    fi
+    exec {lock}>&-
+  fi
+  if [ "$any" != 1 ] && [ "$notice" = 1 ]; then echo "Lab mail already collected."
+  elif [ "$any" != 1 ]; then echo "[$n] inbox empty"
   elif [ "$consume" = 0 ]; then
     echo "(peeked '$n' — NOT your inbox, so its mail is left UNREAD; only the owner's own \`lab read\` consumes it)"
   fi
