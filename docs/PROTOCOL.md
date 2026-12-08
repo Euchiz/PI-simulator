@@ -4,6 +4,8 @@ All sessions share `~/lab/` as a blackboard. The `lab` CLI does the mechanical
 routing, and the human's lab-manager session does synthesis. Put these conventions
 in `CLAUDE.md` for Claude Code or `AGENTS.md` for Codex.
 
+Consult `lab-use` when a step involves shared lab resources or operations, including bench supplies, tools, data, papers, aims, results, agents, mail, tasks, meetings, deadlines, jobs or system status. This includes steps you choose during a larger task. Use `lab help` to discover other commands.
+
 ## Setup (once per project)
 ```
 ~/lab/bin/lab register <project> /path/to/project   # creates inbox + wires hooks

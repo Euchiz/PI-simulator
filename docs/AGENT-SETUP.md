@@ -112,9 +112,10 @@ Each participating session needs three things:
 2. **A SessionStart hook** so it reads its inbox automatically. See
    `examples/settings.json.example`; merge the `hooks` key into `~/.claude/settings.json` (user
    level, same reasoning) rather than replacing the file.
-3. **The skills** — `./install.sh` copies `skills/` into `~/.claude/skills/`. `/lab-setup`
-   re-attaches a session after a restart: repairs its identity, consumes its inbox, arms its message
-   watcher and self-checks the wiring.
+3. **The skills.** Run `./install.sh` to make the shared skills discoverable under
+   `~/.claude/skills/` and `~/.agents/skills/`. Use `lab-setup` to reconnect a session and
+   `lab-use` during ongoing work. Include the short `lab-use` reminder from the
+   [protocol](PROTOCOL.md) in the participating runtimes' persistent instructions.
 
 ⚠️ **These are the user's project files, and several sessions may share a directory. Show the exact
 diff and get explicit approval before writing.** If a project already has a `SessionStart` hook,

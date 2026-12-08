@@ -20,8 +20,23 @@ esac
 # user-level skills (available from EVERY project dir, like the SessionStart hook)
 if [ -d "$SELF/skills" ]; then
   for d in "$SELF"/skills/*/; do
-    n="$(basename "$d")"; mkdir -p "$HOME/.claude/skills/$n"
-    cp "$d/SKILL.md" "$HOME/.claude/skills/$n/SKILL.md" 2>/dev/null && echo "installed skill: /$n"
+    n="$(basename "$d")"
+    for root in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+      mkdir -p "$root"
+      target="$root/$n"
+      if [[ ! -e "$target" && ! -L "$target" ]]; then
+        ln -s "${d%/}" "$target"
+      elif [[ -d "$target" && ! -L "$target" ]]; then
+        # Existing installations can have a copied entrypoint.
+        if ! cmp -s "$d/SKILL.md" "$target/SKILL.md"; then
+          cp "$d/SKILL.md" "$target/SKILL.md"
+        fi
+      elif [[ ! "$target" -ef "$d" ]]; then
+        echo "Existing skill at $target points elsewhere. Check it before installing $n." >&2
+        exit 1
+      fi
+      echo "installed skill: $target"
+    done
   done
 fi
 
