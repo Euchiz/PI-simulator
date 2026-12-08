@@ -206,6 +206,7 @@ Page refs (p.N) are the PDF file's pages, not the journal's printed numbers. The
 flattens superscripts — "107" may be 10^7, "30 UTR" is 3' UTR — so check exponents in the PDF.
 EOF
 ;;
+    supply) python3 "$SELF/lab-supply" --help ;;
     admin|setup) cat <<'EOF'
 lab — setup & admin
 
@@ -591,6 +592,7 @@ cmd_startup() {
   cat <<'EOF'
 [lab] Shared indexes — REACH FOR THESE before you disk-scan or re-derive (walking NFS is forbidden on this node):
   • lab tool find <purpose>    right software: path + exact invocation + env + gotchas    (lab help tools)
+  • lab supply find <keywords>   query the Supply Rack inventory mirror                  (lab help supply)
   • lab data find <keywords>   already have that dataset? check BEFORE downloading         (lab help data)
   • lab claim find <topic>     what we've concluded — retracted stays hidden · lab facts   (lab help knowledge)
   • lab lit find <paper>       a cited paper's card + full text — check details with lab lit grep, never from memory   (lab help lit)
@@ -612,6 +614,7 @@ case "$cmd" in
   board)     cmd_board "$@";;
   who)       exec python3 "$SELF/lab-roster" who;;
   roster)    exec python3 "$SELF/lab-roster" "$@";;
+  supply)    exec python3 "$SELF/lab-supply" "$@";;
   data)      exec python3 "$SELF/lab-data" "$@";;
   tool|tools) exec python3 "$SELF/lab-tool" "$@";;
   lit|literature|paper|papers) exec python3 "$SELF/lab-lit" "$@";;   # papers with their full text

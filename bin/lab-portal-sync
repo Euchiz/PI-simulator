@@ -2,17 +2,21 @@
 """Relay the existing private queue snapshot and read-only calendar to the private portal."""
 import argparse
 import datetime as dt
+import hashlib
 import fcntl
 import json
 import os
 from pathlib import Path
 import sqlite3
 import sys
+import subprocess
 import termios
 import time
 import urllib.error
 import urllib.request
 from contextlib import closing
+from lab_portal_feeds import READERS
+from lab_supply import replicate
 
 PORTAL = "https://seine-lab-portal.astuteswan39.chatgpt.site"
 QUEUE = "https://lab-slurm-queue-monitor.astuteswan39.chatgpt.site"
@@ -78,49 +82,73 @@ def stamp(value):
 def sync(keys, lab_home, previous, once=False):
     requests = call(PORTAL, "/api/sync/requests", keys["portal"])
     ok = True
-    for feed in ("calendar", "queue"):
+    intervals = {"calendar":300,"queue":60,"agents":120,"knowledge":600,"data":600,"bookshelf":600}
+    for feed, interval in intervals.items():
         try:
             last_at, last_ack, next_check = previous.get(feed, ("", "", 0))
             target = requests[feed]["request"] or {}
             requested = target.get("id", "") != last_ack
             if time.monotonic() < next_check and not requested and not once:
                 continue
-            at, rows = calendar(lab_home) if feed == "calendar" else queue(keys)
+            if feed=="queue":
+                at, rows = queue(keys)
+            elif feed=="calendar":
+                at, rows = calendar(lab_home)
+            else:
+                rows=READERS[feed](lab_home)
+                at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
             ack = last_ack
             if requested:
                 baseline = target.get("after")
                 # Queue timestamps belong to the scheduler collector. Never relabel a stale
                 # snapshot with the current clock merely because the relay fetched it again.
-                if feed == "calendar" or (stamp(at) >= stamp(target["requestedAt"]) and
+                if feed != "queue" or (stamp(at) >= stamp(target["requestedAt"]) and
                                            (not baseline or stamp(at) > stamp(baseline))):
                     ack = target["id"]
             if at != last_at or ack != last_ack or not requests[feed]["exists"]:
                 snapshot = {"version": 1, "at": at, "rows": rows, "ack": ack}
-                receipt = call(PORTAL, "/api/sync/" + feed, keys["portal"], snapshot)
+                digest = hashlib.sha256(json.dumps(rows,separators=(",",":")).encode()).hexdigest()
+                snapshot["digest"] = digest
+                upload = snapshot
+                if feed in READERS and previous.get(("digest",feed))==digest:
+                    upload = {k:v for k,v in snapshot.items() if k!="rows"}
+                try:
+                    receipt = call(PORTAL, "/api/sync/" + feed, keys["portal"], upload)
+                except urllib.error.HTTPError as exc:
+                    if upload is snapshot or exc.code!=409: raise
+                    receipt = call(PORTAL, "/api/sync/" + feed, keys["portal"], snapshot)
                 if receipt.get("at") != at or receipt.get("count") != len(rows):
                     raise ValueError("Receipt mismatch")
+                previous["digest",feed]=digest
                 print(feed, at, len(rows), "confirmed", flush=True)
-            previous[feed] = (at, ack, time.monotonic() + (300 if feed == "calendar" else 60))
-        except (OSError, ValueError, sqlite3.Error) as exc:
+            previous[feed] = (at, ack, time.monotonic() + interval)
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
             print(feed, type(exc).__name__, getattr(exc, "code", ""), flush=True)
             ok = False
+    if once or time.monotonic() >= previous.get("inventory-check",0):
+        try:
+            replicate(lab_home,lambda path:call(PORTAL,path,keys["portal"]))
+            previous["inventory-check"]=time.monotonic()+60
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            print("inventory",type(exc).__name__,getattr(exc,"code",""),flush=True)
+            ok=False
     return ok
 
 
 def run():
     p = argparse.ArgumentParser(description=__doc__)
     group = p.add_mutually_exclusive_group()
-    group.add_argument("--once", action="store_true", help="publish both observations and exit")
-    group.add_argument("--verify", action="store_true", help="compare hosted rows to both sources")
+    group.add_argument("--once", action="store_true", help="publish all observations and exit")
+    group.add_argument("--verify", action="store_true", help="compare hosted rows to the lab sources")
     group.add_argument("--background", action="store_true", help="detach in the current allocation")
     args = p.parse_args()
     lab_home = Path(os.getenv("LAB_HOME") or Path.home() / "lab")
     keys = get_keys()
     if args.verify:
-        state = call(PORTAL, "/api/state", keys["portal"])
+        state = call(PORTAL, "/api/state?feeds=calendar,queue,"+",".join(READERS), keys["portal"])
         _, events = calendar(lab_home)
         at, jobs = queue(keys)
-        for feed, rows in (("calendar", events), ("queue", jobs)):
+        for feed, rows in [("calendar", events), ("queue", jobs), *((f,reader(lab_home)) for f,reader in READERS.items())]:
             obs = state[feed]["snapshot"]
             if obs is None or rows != obs["rows"] or (feed == "queue" and obs["at"] != at):
                 print(feed, "changed or missing; retry after the next observation")

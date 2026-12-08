@@ -345,6 +345,14 @@ Bound Codex threads and external reviewers can receive mail while offline."""
 cmd = sys.argv[1] if len(sys.argv) > 1 else "who"
 if cmd in ("-h","--help","help"): print(USAGE); sys.exit(0)
 if   cmd == "who":     cmd_who()
+elif cmd == "portal-json":
+    result = []
+    for r in roster():
+        observed = r.get("updated")
+        seen = datetime.datetime.fromtimestamp(observed,datetime.timezone.utc).isoformat() if observed else ""
+        result.append(dict(id=r["key"],kind=r["kind"],status=tag(r)[0],seen=seen,
+                           role=r["state"] if r["kind"]=="external" else "",state=r["state"]))
+    print(json.dumps(sorted(result,key=lambda r:r["id"])))
 elif cmd == "tsv":     cmd_tsv()
 elif cmd == "resolve" and len(sys.argv) >= 3:
     cmd_resolve(sys.argv[-1], force="--force" in sys.argv[2:-1])
