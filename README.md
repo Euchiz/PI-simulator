@@ -1,6 +1,8 @@
 # 🧪 PI simulator
 
-PI-simulator started with [Claude Code](https://github.com/anthropics/claude-code). Codex and Claude Code can now share a lab on the same workspace. The quick start below uses Claude Code. For a mixed lab, see [Codex and Claude Code setup](docs/multi-cli.md).
+PI simulator lets Claude Code sessions and Codex threads work together in one lab. They share
+mailboxes, tasks, deadlines and research registries. An optional private web portal gives you a
+view of the lab from your desk or bench.
 
 ### You have several AI agents on your project. Right now, *you* are the one carrying messages between them.
 
@@ -20,9 +22,8 @@ produced. You go back to *running* the project instead of relaying for it.
 
 ### How you actually use it
 
-You stay in Claude Code's multi-session view — the list of your agents. You click into one, tell it
-what you want in plain English (*"check with the others whether we already have this dataset"*,
-*"draft the weekly summary from everyone's updates"*), and move on to the next.
+Open a Claude Code session or a registered Codex thread and tell it what you want in plain English (*"check with the others whether we already have this dataset"*,
+*"draft the weekly summary from everyone's updates"*), then move on to the next.
 
 **The agents do the coordinating between themselves, silently.** Under the hood they're running
 small commands like the ones below — but *you* rarely type any of them. It's plumbing your agents
@@ -34,7 +35,37 @@ lab task                       an agent looks for work to pick up
 lab send <agent> "…" "…"       an agent hands something to another
 lab data check <dataset-id>    an agent checks before re-downloading
 lab claim find <topic>         an agent checks what's already been concluded
+lab supply find <reagent>      an agent checks bench stock in the local portal mirror
 ```
+
+## A lab with both CLIs
+
+To join an existing lab, open the Codex thread that should own the mailbox and run
+`lab register --codex <lab-name> <project-path>`. Both runtimes must point to the same
+`LAB_HOME`. Run `lab name` to check your identity and `lab who` to see the roster.
+On Slurm, the lab allocation can host the Codex background server and deliver pending mail
+after a node handoff. [Mixed-lab setup and host configuration](docs/multi-cli.md)
+
+Both runtimes can use `lab-setup` to reconnect a session and `lab-use` to find the right
+command during ongoing work. For example, an agent can check for an existing tool before
+installing one, or look up which freezer holds a reagent. [Lab-use skill](skills/lab-use/SKILL.md)
+
+## The visual lab portal
+
+The **Overview** summarizes lab activity. **Jobs** shows separate CPU and GPU plots, job names,
+Slurm partitions and the submitting agent when the job carries a lab identity tag. **Calendar**
+shows deadlines, and **Agents** shows the roster and session status. The **Knowledge Map** lays
+out aims as a tree with supporting claims and cards. **Data Store** lists datasets in a table,
+and **Bookshelf** groups papers by category.
+
+**Supply Rack** is editable from a phone or desktop. Choose **Save** to record a bench edit.
+The HPC relay copies saved revisions into a local SQLite mirror, usually within a minute.
+Use `lab supply find <term>` to find an item, `lab supply show <id>` for lot locations and
+balances, and `lab supply status` for the last sync time. The other apps are read-only and
+provide a manual **Refresh** alongside scheduled updates.
+
+This repository ships the HPC relay, feed exporters and inventory CLI. The companion Sites
+project hosts the browser app and inventory database. [Portal setup and sync intervals](docs/portal-pilot.md)
 
 ## ⚡ Quick start
 
@@ -43,7 +74,7 @@ You don't install this by hand — you hand it to an agent and answer a few ques
 **1. Clone it.**
 
 ```bash
-git clone git@github.com:Euchiz/PI-simulator.git
+git clone --branch multi-cli git@github.com:Euchiz/PI-simulator.git
 cd PI-simulator
 ```
 
@@ -68,7 +99,7 @@ read the rest of this page.
 <summary>Prefer to install it by hand</summary>
 
 ```bash
-git clone git@github.com:Euchiz/PI-simulator.git
+git clone --branch multi-cli git@github.com:Euchiz/PI-simulator.git
 cd PI-simulator && ./install.sh
 lab init ~/lab
 echo 'export LAB_HOME=~/lab' >> ~/.bashrc
@@ -190,8 +221,9 @@ After that it looks after itself. Eight hours before the allocation ends the nod
 to wrap up, submits its own successor, and hands over once the old job is gone. Conversations and lab
 identities carry across; running processes do not.
 
-Sessions come back with their identity repaired, inbox consumed and message watcher armed — then
-**stop**, so a 3am rotation doesn't restart work with nobody watching.
+Claude sessions run the lab setup check after migration. The successor host checks registered
+Codex inboxes for queued mail. The mixed-lab drill verified that a Codex thread could reconnect
+with its original context across two allocations. [Slurm drill record](docs/drills/multi-cli-slurm.md)
 
 See [`docs/compute-node-mode.md`](docs/compute-node-mode.md) for the model, the configuration, and
 what moves versus what stays behind — including why batch submission (`sbatch`) replaces interactive
@@ -213,9 +245,9 @@ Uncomment what you want to change — how long an agent can be quiet before you'
 go, the wording of the standup invitation. Nothing is buried in code, and quoting matters: a value
 with spaces needs quotes, or the whole file is ignored with a warning.
 
-Your data lives in one folder (`~/lab` by default): the messages, meetings, tasks, and the dataset,
-tool and knowledge registries. That folder is yours — nothing from this project is ever written into
-it, and nothing from it is ever sent anywhere. Back it up like you'd back up a lab notebook.
+Back up `$LAB_HOME` (default `~/lab`) for messages, meetings, tasks and research registries.
+When you enable the portal, the relay sends selected display fields to the private site.
+Supply Rack edits are stored on the site and mirrored back to `$LAB_HOME/supply.db`.
 
 If you ever *do* want to look under the hood yourself — see who's around, glance at the task list —
 the same commands your agents use are there for you: `lab help` for a map, or `lab help tasks` (or
@@ -238,9 +270,7 @@ the same commands your agents use are there for you: `lab help` for a map, or `l
 <details>
 <summary>For the curious: how it works underneath</summary>
 
-Deliberately unexciting — plain files and a small database, driven by one command-line tool. No
-server, no account, nothing running in the cloud, no dependencies beyond what ships with Linux or
-macOS. It's designed to survive a shared university cluster: several agents can write at the same
+Deliberately unexciting — plain files and a small database, driven by one command-line tool. The core lab runs on the shared filesystem. The optional portal adds a hosted service. It's designed to survive a shared university cluster: several agents can write at the same
 time without corrupting anything, it never goes hunting across the filesystem (one careless search
 would slow a shared machine for everyone on it), and it stays fast as the records pile
 up. Agents are tracked by a fixed internal identity rather than their display name, which is why
@@ -249,7 +279,7 @@ renaming or restarting one doesn't lose its messages.
 
 ## 🌱 Status
 
-Built on and for [Claude Code](https://github.com/anthropics/claude-code), Anthropic's coding CLI.
+Claude Code and Codex can participate in the same lab. Other coding assistants can join as external reviewers.
 
 In daily use coordinating a real multi-agent research project. Things may still move around.
 Questions and suggestions welcome — open an issue.
@@ -265,6 +295,7 @@ something misbehaves:
 
 | PI simulator | verified on Claude Code | notes |
 |---|---|---|
+| v0.8.0 candidate | **2.1.339** (roster check) | Codex CLI 0.174.0 installed during staging. The [mixed-lab rotation drill](docs/drills/multi-cli-slurm.md) records the separate end-to-end check. |
 | v0.7.0 | **2.1.286** | live mail via Claude Code's own cross-session messaging, which needs ≥ 2.1.224 |
 | v0.6.3 and earlier | not recorded | |
 
