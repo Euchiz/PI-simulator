@@ -44,7 +44,7 @@ def replicate(home, get):
         with closing(sqlite3.connect(path,timeout=10)) as db:
             while True:
                 cursor=db.execute("SELECT revision FROM meta").fetchone()[0]
-                page=get("/api/supply/changes?after="+str(cursor))
+                page=get("/api/supply/changes/"+str(cursor))
                 if page.get("version")!=1:
                     raise ValueError("Unsupported change feed")
                 with db:

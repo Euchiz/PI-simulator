@@ -145,10 +145,12 @@ def run():
     lab_home = Path(os.getenv("LAB_HOME") or Path.home() / "lab")
     keys = get_keys()
     if args.verify:
-        state = call(PORTAL, "/api/state?feeds=calendar,queue,"+",".join(READERS), keys["portal"])
+        state = call(PORTAL, "/api/state", keys["portal"])
         _, events = calendar(lab_home)
         at, jobs = queue(keys)
         for feed, rows in [("calendar", events), ("queue", jobs), *((f,reader(lab_home)) for f,reader in READERS.items())]:
+            if feed in READERS:
+                state.update(call(PORTAL,"/api/views/"+feed,keys["portal"]))
             obs = state[feed]["snapshot"]
             if obs is None or rows != obs["rows"] or (feed == "queue" and obs["at"] != at):
                 print(feed, "changed or missing; retry after the next observation")
