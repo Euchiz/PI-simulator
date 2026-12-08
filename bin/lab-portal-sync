@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Relay the existing private queue snapshot and read-only calendar to the private portal."""
+"""Publish this user's Slurm queue and lab feeds to the private portal."""
 import argparse
 import datetime as dt
 import hashlib
@@ -17,11 +17,10 @@ import urllib.request
 from contextlib import closing
 from lab_portal_feeds import READERS
 from lab_supply import replicate
+from lab_slurm_queue import collect as queue
 
 PORTAL = "https://seine-lab-portal.astuteswan39.chatgpt.site"
-QUEUE = "https://lab-slurm-queue-monitor.astuteswan39.chatgpt.site"
 FIELDS = ("id", "title", "on_date", "at_time", "tz", "owner", "kind", "status")
-JOB_FIELDS = ("id", "name", "user", "agent", "state", "elapsed", "limit", "reason")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -37,13 +36,13 @@ def get_keys():
         mode[3] &= ~termios.ECHO
         termios.tcsetattr(0, termios.TCSANOW, mode)
     try:
-        print("Ready for portal and queue service credentials on stdin (hidden).", flush=True)
+        print("Ready for the portal service credential on stdin (hidden).", flush=True)
         keys = json.loads(sys.stdin.readline())
     finally:
         if terminal:
             termios.tcsetattr(0, termios.TCSANOW, old)
-    if not all(isinstance(keys.get(k), str) and keys[k] for k in ("portal", "queue")):
-        raise ValueError("Both private Site credentials are required")
+    if not isinstance(keys, dict) or not isinstance(keys.get("portal"), str) or not keys["portal"]:
+        raise ValueError("The private portal credential is required")
     return keys
 
 
@@ -68,13 +67,6 @@ def calendar(lab_home):
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds"), records
 
 
-def queue(keys):
-    source = call(QUEUE, "/api/queue", keys["queue"])
-    if not source or not isinstance(source.get("jobs"), list):
-        raise ValueError("Source queue is unavailable")
-    return source["at"], [{k: job.get(k, "") for k in JOB_FIELDS} for job in source["jobs"]]
-
-
 def stamp(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -91,7 +83,7 @@ def sync(keys, lab_home, previous, once=False):
             if time.monotonic() < next_check and not requested and not once:
                 continue
             if feed=="queue":
-                at, rows = queue(keys)
+                at, rows = queue()
             elif feed=="calendar":
                 at, rows = calendar(lab_home)
             else:
@@ -100,8 +92,6 @@ def sync(keys, lab_home, previous, once=False):
             ack = last_ack
             if requested:
                 baseline = target.get("after")
-                # Queue timestamps belong to the scheduler collector. Never relabel a stale
-                # snapshot with the current clock merely because the relay fetched it again.
                 if feed != "queue" or (stamp(at) >= stamp(target["requestedAt"]) and
                                            (not baseline or stamp(at) > stamp(baseline))):
                     ack = target["id"]
@@ -147,12 +137,19 @@ def run():
     if args.verify:
         state = call(PORTAL, "/api/state", keys["portal"])
         _, events = calendar(lab_home)
-        at, jobs = queue(keys)
+        at, jobs = queue()
         for feed, rows in [("calendar", events), ("queue", jobs), *((f,reader(lab_home)) for f,reader in READERS.items())]:
             if feed in READERS:
                 state.update(call(PORTAL,"/api/views/"+feed,keys["portal"]))
             obs = state[feed]["snapshot"]
-            if obs is None or rows != obs["rows"] or (feed == "queue" and obs["at"] != at):
+            if feed == "queue" and obs is not None:
+                # Elapsed time advances between scheduler calls. Compare identities, partitions,
+                # states and attributes, and independently check the observation age.
+                comparable = lambda records: [{k:v for k,v in job.items() if k!="elapsed"} for job in records]
+                matches = comparable(rows)==comparable(obs["rows"]) and 0 <= (stamp(at)-stamp(obs["at"])).total_seconds() < 150
+            else:
+                matches = obs is not None and rows == obs["rows"]
+            if not matches:
                 print(feed, "changed or missing; retry after the next observation")
                 return 1
             print(feed, len(rows), "rows match source at", obs["at"])
