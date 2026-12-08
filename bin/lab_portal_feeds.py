@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 DATA_FIELDS = "id study_name accession subset location tags samples status_line verified usage updated_by".split()
-PAPER_FIELDS = "id title aliases authors year doi status summary tags".split()
+PAPER_FIELDS = "id title aliases authors year kind doi status summary tags".split()
 MAP_FIELDS = "id kind parent title status detail setting author card review source".split()
 
 
