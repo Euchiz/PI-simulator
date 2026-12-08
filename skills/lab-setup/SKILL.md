@@ -26,6 +26,16 @@ name:
 - If it is ambiguous, **ask the user which name this session owns** — guessing wrong steals another
   session's inbox, which is worse than asking.
 
+### Slurm job attribution
+
+For every Slurm job you submit, including arrays, pass `--comment="lab-agent:$(lab name)"` to `sbatch` so the queue dashboard can show your lab identity. For example, after confirming your identity above:
+
+```bash
+sbatch --comment="lab-agent:$(lab name)" job.sh
+```
+
+If a wrapper submits the job, pass the comment through to its `sbatch` call. Expand the name in the submitting shell. Slurm reads `#SBATCH` directives literally.
+
 ## 2. Live delivery — nothing to arm
 
 Mail lands in the lab inbox. When you receive a lab mail nudge, run `~/lab/bin/lab read`.

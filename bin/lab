@@ -549,6 +549,8 @@ EOS
   else
     echo "you are: $self"
     echo
+    printf 'Tag every Slurm submission (including arrays and wrappers): sbatch --comment="lab-agent:%s" job.sh\n' "$self"
+    echo
     echo "-- inbox --"; bash "$SELF/lab-msg" read || true
     echo "-- your tasks --"
     "$SELF/lab-task" list --mine 2>/dev/null | head -12 || true
