@@ -1,62 +1,45 @@
-# The calendar
+# Calendar and deadlines
 
-Dates the lab must not walk past — and that come and find their owner when they get close.
+Calendar entries have an owner, a date and a reminder schedule. An entry can stand alone or
+refer to a task. The calendar uses `$LAB_HOME/calendar.db`. Both local portals display the same dates.
 
-The lab used to be time-aware in exactly one place: the rotation's `T-8h` wrap-up broadcast. Every
-other date lived as free text in a task title or a markdown file, which renders identically on day 39
-and on day 1. A date that never fires is a note, not a reminder.
+## Add and review entries
+
+Use a registered mailbox from `lab who` as the owner. Replace the sample name and date
+with your own. The optional time and time zone appear in notices. Reminders use calendar days.
 
 ```bash
-lab cal add --title "Grant deadline" --on 2026-10-27 --at 23:59 --tz ET --owner manager
-lab cal list [--within 30] [--owner X] [--all]
-lab cal show <id> · lab cal done <id> · lab cal drop <id>
+lab cal add --title "Report due" --on 2027-06-30 --at 17:00 --tz UTC --owner analysis
+lab cal list --within 30
+lab cal list --all
 ```
 
-## What makes it different from a task
+Use `lab cal show ID` for details, `lab cal done ID` to record completion, or
+`lab cal drop ID` to stop tracking a cancelled event. Use the numeric ID printed by `lab cal list`.
 
-**An entry is not a task.** Some dates are not actionable at all — *"decisions announced"* is
-something to know, not something to do. Entries stand alone; they never need a task to hang off.
+## Delivery
 
-**Notices route to the entry's OWNER**, not to whoever runs the daily job. Most dates belong to
-someone other than the session hosting the cadence, so `--owner` is what makes the feature useful
-rather than a second inbox for one agent. `add` warns immediately if the owner is not a routable lab
-key — otherwise the first sign of trouble is the date passing in silence.
+Dates appear immediately. Notifications require a calendar check. Run `lab cal tick --dry-run`
+to preview notices without sending mail. Use `--today YYYY-MM-DD` with `--dry-run` to simulate
+another date. A live `lab cal tick` sends due notices to the entry owner and records which
+thresholds have fired. Check the owner and delivery output if a notice fails. The check records
+a threshold even if delivery fails.
 
-**Notices escalate.** Each lead tier fires once and the wording sharpens as the date closes:
+`lab health` includes a live calendar check. A [managed Slurm host](compute-node-mode.md)
+runs it daily. For a generic installation, schedule the check separately if reminders are needed.
+Installation alone starts no recurring checks.
 
-| days out | reads as |
-|---|---|
-| 15+ | `heads-up` |
-| 8–14 | `coming up` |
-| 4–7 | `SOON` |
-| 2–3 | `URGENT` |
-| 1 | `TOMORROW` |
-| 0 | `TODAY` |
-| past | `OVERDUE` (once — it does not nag daily) |
+## Schedule
 
-Default tiers are `30,14,7,3,1,0` for a `deadline`, `14,7,3,1,0` for a `milestone`, `7,1,0` for
-`info`. Override per entry with `--lead`.
+| Entry kind | Default lead times in days |
+| --- | --- |
+| `deadline` | 30, 14, 7, 3, 1, 0 |
+| `milestone` | 14, 7, 3, 1, 0 |
+| `info` | 7, 1, 0 |
 
-**An entry added late sends ONE notice, at the right urgency.** Add something with 5 days left and
-you get a single `SOON`, not a burst of the 30- and 14-day notices it technically already passed.
+Select a kind with `--kind` and override the lead times with `--lead 14,7,1,0`.
+If several thresholds have passed, the next check sends one notice at the current urgency.
+For example, a deadline added five days before its due date gets a single `SOON` notice.
 
-## Silence is the feature
-
-`lab cal tick` prints and sends nothing unless a tier is crossed that day. This is deliberate: the
-daily check earns its attention by being quiet when nothing is wrong, and a calendar that mentioned a
-March deadline every morning would spend that credibility inside a week.
-
-## How it runs
-
-`tick` rides the **daily job**, which the host job already schedules and which survives node
-rotation. It is not a new channel and it is not `cron` — on a compute node there is no `crond`.
-
-It is called from `lab-daily` rather than from the host job's in-memory schedule loop, because a
-running host job holds that loop in memory and would not pick up the call until its next rotation —
-which can be weeks away, i.e. after the dates this is meant to catch.
-
-Idempotent by construction: a tier is recorded as fired on the entry, so running `tick` twice in a
-day sends nothing the second time. `--dry-run` shows what would fire; `--today YYYY-MM-DD` walks it
-forward to test escalation without waiting.
-
-Stored in `$LAB_HOME/calendar.db`, so it rotates with the lab like the other registries.
+An open deadline can trigger another overdue reminder each week. Milestones and informational
+entries get a single overdue reminder. Completing or dropping an entry stops further checks.

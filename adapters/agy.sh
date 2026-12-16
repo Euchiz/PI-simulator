@@ -13,18 +13,18 @@
 #
 # Settings (put them in $LAB_HOME/lab.env, quoted):
 #   LAB_AGY_BIN     path/name of the CLI            (default: agy)
-#   LAB_AGY_MODEL   model id, e.g. gemini-3.1-pro-high. IMPORTANT: headless `--print`
+#   LAB_AGY_MODEL   model id, e.g. your-model. IMPORTANT: headless `--print`
 #                   IGNORES agy's settings.json model. With no override the backend serves
 #                   this account's default; a model the account cannot serve is silently
 #                   substituted (verify with the daemon-log line "Propagating selected
 #                   model override to backend: label=..."). Only set this if you need a
 #                   different model AND this account can actually serve it.
-#   LAB_AGY_EFFORT  low|medium|high                 (default: high)
+#   LAB_AGY_EFFORT  low|medium|high                 (default: CLI setting)
 #   LAB_AGY_STATE   agy state dir                   (default: ~/.gemini/antigravity-cli)
 
 AGY_BIN="${LAB_AGY_BIN:-agy}"
 AGY_MODEL="${LAB_AGY_MODEL:-}"
-AGY_EFFORT="${LAB_AGY_EFFORT:-high}"
+AGY_EFFORT="${LAB_AGY_EFFORT:-}"
 AGY_STATE="${LAB_AGY_STATE:-$HOME/.gemini/antigravity-cli}"
 
 # agy keys each conversation by the directory it was launched from, so every run for this

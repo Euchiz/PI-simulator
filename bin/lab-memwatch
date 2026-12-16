@@ -29,7 +29,7 @@ if [ "${used:-0}" -lt "$THRESH" ]; then
   exit 0
 fi
 
-OPS=" ${LAB_MANAGER:-lab-manager} ${LAB_TECHNICIAN:-} "
+OPS=" ${LAB_MANAGER:-} ${LAB_TECHNICIAN:-} "
 
 # A real session compute job traces up to a Claude session backend (comm "2.1.*"/"claude").
 # A process that merely INHERITED CLAUDE_JOB_DIR but reparents to systemd --user — e.g. a desktop
@@ -49,10 +49,10 @@ traces_to_backend() {
 # Unambiguous compute tools we WILL warn about even when DETACHED (backgrounded past the tool call
 # that launched them, so they no longer trace to a backend but a live agent still owns them). An
 # ALLOWLIST, not a denylist: it fails CLOSED, so a GUI app nobody enumerated is never warned — the
-# exact firefox-class false positive this replaces (ont-fm 2026-08-14). Deliberately EXCLUDES
+# exact firefox-class false positive this replaces. Deliberately EXCLUDES
 # java/node: those are also IDEs/Electron apps, so they only warn via the traces_to_backend path
 # (a confirmed live session), never via detached attribution. Extend with LAB_MEM_COMPUTE_COMMS.
-COMPUTE_COMMS="python python3 pypy R Rscript julia perl ruby samtools bcftools bedtools tabix bgzip minimap2 bwa bowtie2 hisat2 STAR salmon kallisto dorado guppy nanopolish f5c pod5 aws prefetch fasterq-dump fastq-dump gzip pigz zstd xz bzip2 lz4 sort gawk cutadapt fastp seqkit ${LAB_MEM_COMPUTE_COMMS:-}"
+COMPUTE_COMMS="python python3 R Rscript julia ${LAB_MEM_COMPUTE_COMMS:-}"
 is_compute_comm() {
   local c="$1"
   case " $COMPUTE_COMMS " in *" $c "*) return 0;; esac

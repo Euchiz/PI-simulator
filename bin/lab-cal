@@ -18,7 +18,9 @@ Model (deliberate):
 
 SQLite at $LAB_HOME/calendar.db. NFS-safe: flock-guarded writes, rollback journal.
 """
-import sqlite3, sys, os, re, json, fcntl, argparse, datetime, subprocess
+import sqlite3, sys, os, fcntl, argparse, datetime, subprocess
+
+from lab_identity import pkey, resolve_self
 
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -32,18 +34,8 @@ DEFAULT_LEADS = {"deadline": "30,14,7,3,1,0", "milestone": "14,7,3,1,0", "info":
 
 def today():   return datetime.date.today()
 def now():     return datetime.datetime.now().isoformat(timespec="seconds")
-def pkey(s):
-    return re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:50]
-
 def me():
-    jd, sid = os.environ.get("CLAUDE_JOB_DIR",""), os.environ.get("CLAUDE_CODE_SESSION_ID","")
-    for c in [os.path.join(jd,"state.json") if jd else "",
-              os.path.join(os.path.dirname(jd),"state.json") if jd else "",
-              os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]:
-        if c and os.path.isfile(c):
-            try: return pkey(json.load(open(c)).get("name",""))
-            except Exception: pass
-    return pkey(os.environ.get("LAB_FROM","")) or "unknown"
+    return resolve_self() or "unknown"
 
 def die(msg, code=1): print(f"lab cal: {msg}", file=sys.stderr); sys.exit(code)
 
@@ -87,11 +79,14 @@ def notify(to, subj, body):
     to = pkey(to or "")
     if not to: return False
     try:
-        subprocess.run([os.path.join(LAB,"bin","lab"),"send","--force",to,subj,body],
-                       capture_output=True, text=True, timeout=25,
+        result = subprocess.run([os.path.join(os.path.dirname(__file__),"lab"),"send","--force",to,subj,body],
+                       capture_output=True, text=True, timeout=25, check=True,
                        # A system job has no session identity, so without this the notice is
                        # signed "from: unknown". Name the sender so the owner knows what it is.
                        env={**os.environ, "LAB_HOME": LAB, "LAB_FROM": os.environ.get("LAB_FROM") or "lab-cal"})
+        for line in result.stdout.splitlines():
+            if line.startswith("⚠") or line.lstrip().startswith("SendMessage("):
+                print(line)
         return True
     except Exception as e:
         print(f"  (notice to {to} failed: {type(e).__name__})", file=sys.stderr); return False

@@ -1,39 +1,38 @@
 #!/usr/bin/env bash
-# lab-scanwatch — cron watchdog for FORBIDDEN broad NFS scans (compute-etiquette rule #1: the
-# 25.9h find that storms the RPC table and degrades the node for everyone). A SCOPED scan finishes
-# fast; only broad ones run long enough to saturate NFS — so this keys on the HARM (long-running),
-# not the command shape. Flags find/du/grep -r/rg/locate/updatedb whose argv target OR resolved
-# cwd sits on a big NFS mount (isilon/home/scr1/cm-shared) and has run > LAB_SCAN_LONG_SEC.
-#
-#   live-owner scan    -> WARN the owning agent (attributed via CLAUDE_JOB_DIR from the process, so it
-#                         works even when the scan detached from its tool-call shell; owner-liveness
-#                         from the agent's lab-watch lock — a detached scan is owned, not orphaned)
-#   no live owner      -> ALERT the technician to VERIFY then kill by hand (per Zac: no auto-kill;
-#                         orphaned session, or a deliberate nohup/setsid, so a human confirms first)
-#
-# Cheap when nothing's scanning (one ps). Rate-limited per pid. Everything logged. DRY mode prints.
-# Env (lab.env): LAB_SCAN_LONG_SEC (default 90), LAB_SCAN_COOLDOWN_MIN (30).
-# Test: LAB_SCANWATCH_DRYRUN=1 LAB_SCAN_LONG_SEC=5 lab-scanwatch  (prints, never sends).
+# Optional watcher for long scans by this account under configured shared paths.
+# No actions on processes. Set LAB_SCANWATCH_DRYRUN=1 for diagnostic output.
 set -uo pipefail
 LAB="${LAB_HOME:-$HOME/lab}"
 [ -f "$LAB/lab.env" ] && { set -a; . "$LAB/lab.env" 2>/dev/null || true; set +a; }
 LONG_SEC="${LAB_SCAN_LONG_SEC:-90}"
 DRY="${LAB_SCANWATCH_DRYRUN:-0}"
 ROSTER="$LAB/.roster.tsv"
-TECH="${LAB_TECHNICIAN:-technician}"
+TECH="${LAB_TECHNICIAN:-${LAB_MANAGER:-}}"
+[ -n "${LAB_SCAN_ROOTS:-}" ] || exit 0
+IFS=: read -r -a roots <<< "$LAB_SCAN_ROOTS"
 DIR="$LAB/.scanwatch"; mkdir -p "$DIR"
 LOG="$DIR/scanwatch.log"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 ts(){ date -u +%Y-%m-%dT%H:%M:%SZ; }
 log(){ echo "$(ts) $*" >> "$LOG"; }
 
-# big NFS mounts where a broad scan storms the RPC table (the forbidden roots)
-NFS_RE='^/(mnt/isilon|home|scr1|cm/shared)(/|$)'
+scan_root() {
+  local root
+  for root in "${roots[@]}"; do
+    root="${root%/}"
+    [[ "$root" = /* ]] || continue
+    if [[ "$1" = "$root" || "$1" = "$root/"* ]]; then
+      printf '%s' "$root"
+      return 0
+    fi
+  done
+  return 1
+}
 
 # Identify the OWNER of a scan from the PROCESS itself, not its parent chain: an agent's backgrounded
 # scan outlives the tool-call shell that launched it and reparents to init, so it never traces to a
 # live backend even though a live agent owns it. But it still carries CLAUDE_JOB_DIR in its environ
-# (cwd as fallback) -> job-id -> roster name. 'detached' is NOT 'ownerless'. (ont-fm 2026-08-14)
+# (cwd as fallback) -> job-id -> roster name. 'detached' is NOT 'ownerless'.
 owner_of() {   # echoes "<job>\t<agent>" (agent may be empty if job not in roster); rc1 if no job
   local pid="$1" job
   job=$( { tr '\0' '\n' < "/proc/$pid/environ"; } 2>/dev/null | grep -oE 'CLAUDE_JOB_DIR=.*/jobs/[0-9a-f]+' | grep -oE '[0-9a-f]+$' | head -1)
@@ -66,56 +65,27 @@ while read -r pid etimes comm; do
   esac
   # scope = argv path tokens + resolved cwd (rg/grep -r recurse from cwd, often no mount in argv)
   cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)"
-  hit=""
-  printf '%s\n' "$cwd" | grep -qE "$NFS_RE" && hit="$cwd"
-  if [ -z "$hit" ]; then
-    for tok in $args; do case "$tok" in /*) printf '%s\n' "$tok" | grep -qE "$NFS_RE" && { hit="$tok"; break; };; esac; done
+  mount="$(scan_root "$cwd")"
+  if [ -z "$mount" ]; then
+    while IFS= read -r -d '' tok; do
+      mount="$(scan_root "$tok")" && break
+    done < "/proc/$pid/cmdline" 2>/dev/null
   fi
-  [ -n "$hit" ] || continue                                       # only scans hitting a big NFS mount
+  [ -n "$mount" ] || continue
   # rate-limit: one alert per pid
   stamp="$DIR/pid-$pid.seen"; [ -e "$stamp" ] && continue
-  mount="$(printf '%s' "$hit" | grep -oE '^/(mnt/isilon(/wang_lab)?|home|scr1|cm/shared)')"
-  short_args="$(printf '%s' "$args" | cut -c1-160)"
-
-  # attribute to the owning agent from the PROCESS (environ/cwd), then decide by OWNER LIVENESS —
-  # not by whether the scan traces to a backend (an agent's detached scan never does, yet is owned).
   IFS=$'\t' read -r job agent <<<"$(owner_of "$pid")" || true
-  if [ -n "$agent" ] && owner_live "$agent"; then
-    # LIVE OWNER -> warn the owning agent to scope it / move it off the login node
-    subj="⚠ long-running scan on $mount (${etimes}s) — scope it or move it off the login node"
-    body="Automated node-health warning (technician scan-watch). Your session is running a broad scan on the shared NFS mount $mount — a scoped scan finishes in seconds, so ${etimes}s means it's walking a large tree and storming the RPC table for everyone (the compute rule that exists because a find like this once ran 25.9h).
-  pid=$pid  $comm  cwd=$cwd
-  $short_args
-Please Ctrl-C / kill it and either scope it to the narrowest subdir with -maxdepth, or run it on a SLURM node writing to a manifest. If it's genuinely needed and bounded, ignore this."
-    if [ "$DRY" = 1 ]; then echo "WARN-OWNER $agent (job ${job:-?}, live): $comm ${etimes}s on $mount cwd=$cwd"
-    else
-      LAB_FROM="scanwatch" "$SELF/lab" send --force "$agent" "$subj" "$body" >>"$LOG" 2>&1
-      touch "$stamp"; log "WARNED $agent (job $job, live): long scan pid=$pid $comm ${etimes}s on $mount cwd=$cwd args=[$short_args]"
-    fi
+  recipient="$TECH"
+  if [ -n "$agent" ] && owner_live "$agent"; then recipient="$agent"; fi
+  summary="Long scan on $mount ($comm, pid $pid, ${etimes}s)"
+  if [ "$DRY" = 1 ]; then
+    echo "$summary"
   else
-    # NO LIVE OWNER (session gone, or no CLAUDE_JOB_DIR at all) -> alert technician to VERIFY then kill
-    # by hand (no auto-kill; the owner can't act on a warning, so a human confirms orphaned vs detached).
-    ppid=$(awk '/^PPid:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null)
-    sid=$(awk '{print $6}' "/proc/$pid/stat" 2>/dev/null)
-    start="$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//')"
-    owner_note="${agent:+owner=$agent (job $job) but its session is NOT live — }"
-    subj="🛑 VERIFY+KILL? scan on $mount running ${etimes}s with no live owner"
-    body="Automated node-health alert (scan-watch). A long-running scan on the shared NFS mount $mount has no live owning session — ${owner_note}so it's orphaned (session exited: the class that caused the 25.9h incident) OR a deliberate detached job (nohup/setsid). Per policy this does NOT auto-kill — verify which, then kill by hand if orphaned:
-  pid=$pid  $comm  ${etimes}s  ppid=$ppid  sid=$sid  started=$start
-  cwd=$cwd
-  $short_args
-Verify: is sid $sid a dead session (nothing else alive in it) on a forbidden root? If orphaned -> kill $pid (record argv/cwd/runtime/mount to BOARD${agent:+ + tell $agent}). If it's a deliberate detached job someone wanted -> leave it."
-    if [ "$DRY" = 1 ]; then echo "ALERT-TECH no-live-owner: pid=$pid $comm ${etimes}s on $mount ${agent:+owner=$agent(dead) }ppid=$ppid sid=$sid cwd=$cwd"
-    else
-      LAB_FROM="scanwatch" "$SELF/lab" send --force "$TECH" "$subj" "$body" >>"$LOG" 2>&1
-      touch "$stamp"; log "ALERT-TECH no-live-owner scan pid=$pid $comm ${etimes}s on $mount ${agent:+owner=$agent(dead) }ppid=$ppid sid=$sid cwd=$cwd args=[$short_args]"
+    if [ -n "$recipient" ]; then
+      LAB_FROM=scanwatch "$SELF/lab" send --force "$recipient" "$summary" \
+        "Check whether this scan is expected and narrow its scope if needed." >>"$LOG" 2>&1
     fi
+    touch "$stamp"
+    log "$summary"
   fi
-# OUR PROCESSES ONLY (-U by real uid), not `ps -e`. This node is shared -- 14 distinct users had
-# processes on it when this was written -- and on 2026-09-19 the watchdog escalated a VS Code
-# ripgrep belonging to abrahama6, instructing the technician to `kill` it. That kill could only ever
-# fail with EPERM, and an alert whose prescribed action is impossible is worse than no alert: it
-# trains the reader to skim past the one that is real. Another user's scan is also not ours to
-# police. If their load actually degrades the node, that is memwatch's and loadavg's job, measured
-# as load rather than attributed as a culprit.
 done < <(ps -U "$(id -u)" -o pid=,etimes=,comm= 2>/dev/null)

@@ -16,7 +16,7 @@ second opinion lands back in that session's inbox — a non-Claude set of eyes.
 ## How to reach it
 Any session sends a message like it would to any peer (here, the codex reviewer):
 
-    ~/lab/bin/lab send codex "subject" "your question / claim / code to review"
+    lab send codex "subject" "your question / claim / code to review"
 
 The reply lands in your own inbox a little later (subject `re: <subject>`), delivered as `from: codex`.
 Use it for a second opinion, a method/code review, or an independent check of a result.
@@ -26,7 +26,7 @@ with the **same subject** and the reviewer resumes that thread with full prior c
 starts a fresh, independent review.
 
 ## Architecture: generic bridge + per-tool adapter
-- **Bridge daemon — `~/lab/bin/lab-bridge <agent>`** (one per external agent, normally launched by
+- **Bridge daemon — `bin/lab-bridge <agent>`** (one per external agent, normally launched by
   `lab ext <agent> start`). Tool-agnostic: it holds the liveness lock, polls `~/lab/inbox/<agent>/`
   (one cheap `ls`, never a scan), threads by subject, enforces the per-request timeout, retries on
   transient errors, and posts the reply back to the sender. None of it knows which CLI it drives.
@@ -93,17 +93,13 @@ so its lifecycle is yours to own. `lab ext` wraps it (examples use `codex`):
     lab ext codex send "subj" "q"   # one-off; the reply lands in YOUR inbox
     lab ext codex chat          # interactive session, if the adapter defines adapter_chat
 
-### Durability (survives crashes + reboots)
-`lab ext keepalive` (idempotent — starts an agent only if it isn't already up) is wired into cron
-(the logic lives in `lab-ext`; there is no separate keepalive script):
-- `@reboot` (after a 60s settle for mounts) brings it back after a node reboot;
-- `*/5 * * * *` restarts it within 5 min if it ever dies.
+### Optional restarts
 
-With no argument it sweeps **every installed agent**, so a newly added reviewer is durable the moment
-it is set up — no crontab edit. (Pass an agent name to limit it to one.) The single-instance lock
-records the pid, and the guards verify it is actually a `lab-bridge` process before assuming it's
-alive, so stale locks after a reboot are taken over cleanly. To disable, delete the two keepalive
-lines from `crontab -e`.
+The installer leaves scheduling to the account owner. Where local policy permits background
+services, schedule `lab ext keepalive AGENT` to restart a specific reviewer if it stops.
+Omitting the name checks all installed reviewers. A scheduled restart can resume processing
+queued requests, so verify the adapter, access limits and working directory first.
+Disable the scheduled entry before intentionally stopping a reviewer.
 
 ## Configuration
 Set these in the per-agent file **`ext/<agent>/agent.env`**, or in the shared `lab.env` as a default
@@ -128,8 +124,8 @@ Precedence is **command line > `agent.env` > `lab.env` > built-in default** (the
 | var | default | meaning |
 |---|---|---|
 | `LAB_CODEX_SANDBOX` | `read-only` | `read-only` \| `workspace-write` \| `danger-full-access` |
-| `LAB_CODEX_MODEL` | `gpt-5.6-sol` | model |
-| `LAB_CODEX_REASONING` | `xhigh` | `model_reasoning_effort` |
+| `LAB_CODEX_MODEL` | CLI default | model |
+| `LAB_CODEX_REASONING` | CLI default | `model_reasoning_effort` |
 
 The codex adapter's underlying invocation (built from those vars):
 

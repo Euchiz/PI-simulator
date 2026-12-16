@@ -1,0 +1,4 @@
+interface:
+  display_name: "Install PI-simulator"
+  short_description: "Set up a personal lab for Codex or Claude Code"
+  default_prompt: "Use $lab-install to set up and verify my personal PI-simulator installation."

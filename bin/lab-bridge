@@ -35,7 +35,7 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # This daemon is a standalone service, NOT a Claude Code session. If it was launched from
 # one it would inherit that session's identity and sign every reply with the LAUNCHER's
 # name instead of this agent's, so drop it before anything sends mail.
-unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID
+unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
 
 LAB="$SELF/lab"
 EXT="$LAB_HOME/external.tsv"

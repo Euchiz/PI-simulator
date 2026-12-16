@@ -1,212 +1,106 @@
-# Agent setup runbook
+# Personal lab installation
 
-**For the human:** you don't have to install this by hand. Open a Claude Code session in the
-directory where you cloned this repo and paste:
+Use your own Linux account. On a cluster, the installation and lab directory must be accessible on the intended nodes. Check that shared storage supports file locking across those nodes.
 
-> Read `docs/AGENT-SETUP.md` in this repo and set up PI simulator for me. Follow it exactly:
-> detect what you can, ask me only what you genuinely can't, and verify at the end.
+## Verify the release
 
-Everything below is addressed to that agent.
-
----
-
-## Your task
-
-Install and configure PI simulator for this user, wire their existing Claude Code sessions into
-it, and prove it works. Aim for: they type `lab who` at the end and see their agents.
-
-## How to behave
-
-- **Detect before asking.** Most of this is discoverable. Ask only where a wrong guess is
-  expensive or unrecoverable (which sessions to register, whether to edit shared project files).
-- **Never destroy state.** Never overwrite an existing `$LAB_HOME`, `lab.env`, or blackboard.
-  Every step is idempotent — re-running setup on a working install must be safe.
-- **Never scan the filesystem broadly.** No `find` / `du` / `grep -r` rooted at `/`, `$HOME`, or a
-  mount root. On a shared or network filesystem that can take the machine down for everyone.
-  Ask the user for paths instead.
-- **Quote every value you write into `lab.env`.** It is *sourced* by the shell; an unquoted value
-  containing spaces or parentheses is a syntax error. (The CLI now detects and ignores a broken
-  file, but don't create one.)
-- **Verify each step**, and tell the user plainly if something didn't work rather than moving on.
-
----
-
-## Step 1 — Preflight
+Place one archive and its matching SHA-256 file in a new directory. Obtain the checksum from a trusted source. From that directory, run
 
 ```bash
-python3 -c "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')" && echo "python+FTS5 ok"
-command -v bash flock git
+sha256sum --check PI-simulator-*.tar.gz.sha256 && tar -xzf PI-simulator-*.tar.gz
 ```
-`python3` (with FTS5) and `bash` are required; `flock` is used to serialise writes. If FTS5 is
-missing, say so — dataset search won't work — and ask whether to continue.
 
-Also confirm this is Claude Code: `echo "$CLAUDE_JOB_DIR"` should be non-empty. Identity comes
-from the harness, so without it the tool can't tell sessions apart. Stop and explain if it's empty.
+Continue only if the checksum and extraction succeeded. Change into `PI-simulator/`. If you already have a reviewed source checkout, start at its root.
 
-## Step 2 — Install
+## Install
+
+Tell your agent **Install PI-simulator for me**, or run
 
 ```bash
-./install.sh              # symlinks bin/ into ~/.local/bin
+./install.sh --auto
 ```
-Check the install dir is on the shell's `PATH`; if not, tell the user the exact line to add to their shell rc
-(don't silently edit their rc — offer it).
 
-## Step 3 — Create the blackboard
+A bare `./install.sh` uses the same detection for a new lab. Add `--check` for a read-only preview. A preview saves no preferences. Repeat any explicit overrides when installing.
 
-Ask: **where should the blackboard live?** (default `~/lab`). It holds inboxes, meetings, tasks and
-the dataset registry — small, but it must persist and be visible to every session.
+## What gets installed
+
+| Location | Contents |
+| --- | --- |
+| `~/.local/share/pi-simulator/` | Private copy of the reviewed release files, including docs and both local portals |
+| `~/lab/` | Private configuration, empty roster and eight local registries |
+| `~/.local/bin/lab` | Launcher bound to this installation |
+| `~/.agents/skills/` and/or `~/.claude/skills/` | Links to [lab-install](../skills/lab-install/SKILL.md), [lab-setup](../skills/lab-setup/SKILL.md) and [lab-use](../skills/lab-use/SKILL.md) |
+
+The installer checks Bash, Python 3.9+, SQLite FTS5, Python curses and flock. Put the desired `codex` and/or `claude` executables on PATH before running it. Both are selected when both are present. Use `--runtime codex`, `--runtime claude` or `--runtime both` to override detection. Antigravity is separate.
+
+With `sbatch`, `squeue` and `srun` available, setup selects Slurm. With no Slurm tools or environment indicators it selects generic. A partial scheduler installation stops setup. On a cluster with environment modules, load Slurm first or specify `--profile slurm` to require it. Use `--profile generic` for an intentionally local lab. The Slurm profile leaves partition, CPU count and memory to the scheduler and sets an initial one-day walltime. Review `~/lab/lab.env` and [host setup](multi-cli.md) before starting a host that may submit its successor. tmux is optional for detaching and reattaching. No allocation, model calls, portal deployment or real registrations occur during installation.
+
+Optional `--home PATH` and `--bin-dir PATH` select a different private data directory and launcher directory. Keep the launcher, data and release separate. Treat `lab.env` as trusted shell code. The release copy and install record are managed files. Keep personal settings in the data directory.
+
+## Verify and recover
+
+- **READY** means local checks passed and the command is on PATH. The installer verifies the launcher, skill links, eight registries, roster and name resolution using isolated sample identities. It checks runtime executables on PATH without contacting agent services. Authentication, live delivery, Slurm access and optional hosting require separate verification.
+- **INSTALLED with PATH setup required** means the launcher passed with an adjusted PATH. Run the printed export in your shell and repeat in future sessions as needed. The installer leaves shell startup files unchanged. Use the printed absolute launcher until activation.
+- **An error** means setup needs attention. Resolve the conflict and rerun the same release and flags. Setup stops if an unrelated `lab` command, personal skill, unrecognized data directory or different release is present. Preserve those files. Use the matching installer for a previous installation. Checkout-based installations stay in their original directory and use their original launcher.
 
 ```bash
-lab init ~/lab
+command -v lab
+lab doctor --json
+lab who
+lab portal status
 ```
-This writes `~/lab/lab.env` with every option commented at its default. If the directory already has
-one, `lab init` keeps it — say so rather than replacing it.
 
-Tell the user to add `export LAB_HOME=~/lab` to their shell rc (offer to append it).
+Confirm the launcher matches the one printed by setup, doctor returns `ok: true`, and a fresh lab has no participants or portal pairing. If your shell still resolves another command, check its aliases and PATH before using it.
 
-## Step 4 — Configure what actually matters
+After an interruption, rerun `./install.sh --auto` with the same overrides. Code and data directories are prepared separately and published after staging. A retry can finish the links or launcher without rewriting data. With the launcher working, `lab install --auto` repairs missing skill links. Missing existing registries require recovery from backup. A new release never upgrades an existing lab implicitly.
 
-Everything has a working default, so only change what's wrong for this machine. Check these three:
+## Configuration and backups
 
-**a) Alert channel.** `notify-send` needs a Linux desktop. Detect:
+The CLI sources `$LAB_HOME/lab.env` as Bash code. Edit the file installed for your profile and keep it private. Copy individual settings from [the configuration example](../examples/lab.env.example) and quote values containing spaces. Check the syntax with `bash -n ~/lab/lab.env` for the default installation.
+
+Use `lab doctor` for local diagnostics. `lab health` writes `HEALTH.md` and runs the [calendar notification check](calendar.md). It can deliver reminders and configured alerts. The default configuration disables model-based review of health reports. The report includes task counts. Task age alone does not trigger an alert.
+
+| Setting | Default | What it measures |
+| --- | --- | --- |
+| `LAB_STALE_WORKING_H` | 24 hours | Time since a working Claude Code session last updated its status |
+| `LAB_INBOX_BACKLOG_H` | 48 hours | Age of unread mail |
+
+Installation creates no recurring jobs. A [managed Slurm host](compute-node-mode.md) runs scheduled maintenance. For other installations, review the [example schedule](../examples/crontab.example) and local cluster policies before enabling automation.
+
+Back up the entire private lab directory, including hidden files, messages, meeting records, `supply.db`, `decision-requests.db` and the other registries. Pause writers before making a file copy or use a consistent filesystem snapshot. Back up external datasets, tool installations, literature and experiment cards at their own locations. The registries may contain only paths to those files. Retain the matching release and checksum for recovery.
+
+## Add participants
+
+Run one of these commands from **each intended session** using its chosen unique mailbox name.
+
 ```bash
-[ -n "$DISPLAY" ] && command -v notify-send >/dev/null && echo "desktop notifications ok" || echo "headless"
+lab register --codex analysis "$PWD"   # in the intended Codex thread
+lab register review "$PWD"            # in the Claude job named review
+lab name
+lab who
 ```
-If headless, alerts from the daily health check would go nowhere silently. Ask what they want
-(`mail`, a Slack webhook wrapper, a script) and set `LAB_ALERT_CMD` — it receives `"<title>" "<body>"`.
 
-**b) Scratch space** (only if they'll use an external reviewer). Transcripts accumulate, so this
-should not sit on a small or nearly-full home filesystem. Check where they have room:
+Registration leaves the project files unchanged. To add a briefing in a personal project, run `lab configure --hooks codex --project "$PWD"` or use `--hooks claude`. The hook preserves other entries, calls the exact CLI and data path, and leaves unread mail in place. Review any runtime trust prompt. Keep account-specific hooks out of shared project commits. To enable mid-session discovery, add the two guidance paragraphs from [the protocol](PROTOCOL.md) to the project's agent instructions if appropriate.
+
+Skills appear under `~/.agents/skills` for Codex and `~/.claude/skills` for Claude. A running session may need to reopen before it discovers new skills. A local installation needs no manager role. You can add your own optional role templates under `$LAB_HOME/templates/` as `lab-manager.md` and `lab-technician.md`.
+
+## Future Antigravity integration
+
+`./install.sh --runtime antigravity --check` reports the reserved runtime without changing anything. The current extension can link the three shared skills to a directory explicitly selected by the owner. Use it only with a confirmed absolute skill discovery path and an existing local lab. Run it from the managed copy so links survive removal of the download.
+
 ```bash
-df -h "$HOME" /tmp 2>/dev/null
-```
-Ask for a scratch path and set `LAB_EXT_WORK`.
-
-**c) Staleness thresholds.** Defaults assume a lab where a session touched nothing for 24h is
-worth flagging. Ask: *"roughly how long can an agent be quiet before you'd want to know?"* Only
-write `LAB_STALE_WORKING_H` / `LAB_INBOX_BACKLOG_H` / `LAB_TASK_STALE_D` if their answer differs.
-
-Write settings by appending quoted lines to `$LAB_HOME/lab.env`, then verify:
-```bash
-bash -n "$LAB_HOME/lab.env" && echo "config parses"
+./install.sh --runtime antigravity --skills-dir "$SKILLS_DIR" --check
+./install.sh --runtime antigravity --skills-dir "$SKILLS_DIR"
 ```
 
-## Step 5 — Register their sessions
+This operation never installs a CLI, creates a lab, edits runtime settings, registers an agent or enables hooks. `--runtime both` continues to select only Codex and Claude Code. The separate `agy` reviewer adapter remains available through `lab ext`. Native participation requires a verified session identity, enrollment, delivery and hook support before enabling it in the installer's participant list.
 
-Ask which Claude Code sessions/projects should participate, and where each one works. Then:
-```bash
-lab register <name> [/path/to/project]
-```
-Names should match what the user calls each session. Show them `lab who` afterwards — sessions
-appear once they've actually run something, so an empty-ish roster here is normal.
+## Local portals and optional web development
 
-## Step 6 — Teach the agents the protocol
+Run `lab portal` to open the [terminal dashboard](terminal.md). Stock, orders and PI reminders work immediately. The installer checks local storage without displaying record contents. The dashboard has no hosting or pairing step. On a virtual desktop the owner runs `lab portal --browser` and clicks **Open** to sign in. For manual access, `lab portal --serve` prints a link and one-time code. See the [local browser guide](browser.md). Keep codes private. The separate lab-site skill is available for an explicitly requested hosted website. It contains platform guidance and a reference implementation.
 
-Each participating session needs three things:
+## Preparing a labmate's copy
 
-1. **The protocol, in ONE user-level file.** Put `examples/CLAUDE.md.example` into
-   **`~/.claude/CLAUDE.md`**, which Claude Code loads for *every* session in *every* directory.
-   Do **not** copy it into each project's `CLAUDE.md`: per-project copies drift, and the failure is
-   silent — an agent quietly running an older rule set that nobody notices. Project `CLAUDE.md`
-   files should hold only what is specific to that project.
-2. **A SessionStart hook** so it reads its inbox automatically. See
-   `examples/settings.json.example`; merge the `hooks` key into `~/.claude/settings.json` (user
-   level, same reasoning) rather than replacing the file.
-3. **The skills** — `./install.sh` copies `skills/` into `~/.claude/skills/`. `/lab-setup`
-   re-attaches a session after a restart: repairs its identity, consumes its inbox, arms its message
-   watcher and self-checks the wiring.
+From a reviewed Git checkout run `python3 scripts/package-release.py /path/to/output`. It packages the committed revision and writes a SHA-256 file beside the archive. The reviewed file list is in `scripts/release-files.txt`. Update it deliberately when adding shared code. The packager checks selected files for local state and common private identifiers. Review changed content before distribution because pattern checks cannot detect every personal detail. Share the archive and checksum together. The recipient can follow [the verification steps](#verify-the-release) in their own account. After a successful installation, they may move the extracted download. Keep the managed copy in place.
 
-⚠️ **These are the user's project files, and several sessions may share a directory. Show the exact
-diff and get explicit approval before writing.** If a project already has a `SessionStart` hook,
-merge — don't clobber.
-
-## Step 7 — External reviewer (optional)
-
-Ask whether they want a second-opinion reviewer: a coding CLI that any session can consult.
-Detect what's available:
-```bash
-for c in codex gemini aider opencode cursor-agent; do command -v "$c" >/dev/null && echo "found: $c"; done
-```
-
-- **If `codex` is installed**, a reference adapter already ships — just register and start it.
-- **For anything else**, run `lab ext setup <agent>`; it creates the package
-  `$LAB_HOME/ext/<agent>/` (an `adapter.sh` to fill in, plus its own `agent.env` for that agent's
-  settings) and prints the contract. **You write the adapter for them** —
-  it's one required function, `adapter_run`: read `$PROMPT_FILE`, write the answer to `$OUT_FILE`,
-  noise to `$LOG_FILE`, resume via `$SESSION_ID`, inspect `$PROJECT` read-only. Model it on
-  `adapters/codex.sh`. Delete the `ADAPTER_UNIMPLEMENTED` line when done.
-- Put tool settings (model, binary, sandbox flags) in `lab.env`, quoted.
-- **Keep it read-only.** The reviewer inspects code; it must not modify anything.
-
-Then prove it end-to-end:
-```bash
-lab ext <agent> start
-lab ext <agent> status                     # expect LIVE
-lab ext <agent> send "setup smoke test" "Reply with OK if you can read this."
-sleep 30 && lab read "$(lab name)"         # the reply lands in your inbox
-```
-If no reply arrives, check `lab ext <agent> logs` and fix the adapter before declaring success.
-
-## Step 8 — Scheduled jobs (optional)
-
-Offer the jobs in `examples/crontab.example`: a daily health check, registry maintenance
-(`lab data maint`, `lab tool maint`, `lab know maint`), and auto-convened meetings. Ask which they
-want and what times. **Append** to their crontab (`crontab -l` first — never replace it blind), using
-absolute paths and an explicit `LAB_HOME=…` setting in each line.
-
-Two things to tell them. A crontab belongs to **one machine**: if they work across several login
-nodes, the jobs run only on the one where they were installed, and they die with it. And if they
-later move the lab onto a compute allocation (Step 9), scheduling moves into the host job instead,
-because compute nodes have no `crond`.
-
-## Step 9 — Compute-node mode (optional, HPC only)
-
-If their agents run on a shared HPC login node, several long-lived sessions will eventually
-overwhelm it. `lab node start` runs the whole lab inside a scheduler allocation and rotates it
-automatically when that allocation ends. Point them at
-[`compute-node-mode.md`](compute-node-mode.md) (experimental) rather than setting it up during first install — it
-is a decision about cluster resources, not part of getting started.
-
-## Step 10 — Verify, then hand over
-
-Run this and show the output:
-```bash
-lab help                                   # sectioned help
-lab who                                    # roster
-lab task add --title "setup check" --desc "Confirm the task bulletin works."
-lab task                                   # should list it
-lab task done 1 --note "verified"
-lab data check SOME-ACCESSION              # dedup gate: "NOT FOUND" is the correct answer here
-lab tool find anything                     # tool registry (empty is fine — it proves it works)
-lab lit list                               # literature registry (0 papers is fine)
-lab claim find anything                    # knowledge map: claims, aims, experiment cards
-lab ext                                    # external agents, if configured
-bash -n "$LAB_HOME/lab.env" && echo "config ok"
-```
-
-Then tell the user, in plain language:
-
-- **where the blackboard is**, and that it's data — back it up, don't commit it
-- **how they'll actually use it:** they stay in Claude Code's multi-session view and ask their
-  agents in plain English — the agents run the `lab` commands themselves, silently. The human
-  rarely types any. If they ever want to look by hand, `lab who` (who's around) and `lab task`
-  (the task list) are the handy read-only ones.
-- **what you configured and why**, especially anything you changed from a default
-- **what you did NOT set up**, and how to add it later
-- if you edited any project file, **exactly which ones**
-
-Finally, if this session is meant to be their lab manager, run the `lab manager` command and follow it: register
-your own identity, then offer to bring their other sessions in. If it is not, tell them to open a
-session for that role and paste in what `lab manager` prints — otherwise the scheduled standups and
-check-ins have nobody to report to.
-
-## Common failure modes
-
-| symptom | cause |
-|---|---|
-| every `lab` command prints a syntax warning | unquoted value in `lab.env` — quote it |
-| `lab send` refuses a recipient | that session isn't current; `lab who` shows valid targets |
-| a session doesn't see its mail | it hasn't run since delivery; the hook reads the inbox at start |
-| external reviewer bounces every message | adapter still the template — implement `adapter_run` |
-| reviewer replies never arrive | check `lab ext <agent> logs`; the message stays queued on transient errors |
-| health check reports nothing on a headless box | `LAB_ALERT_CMD` unset — `notify-send` fails silently |
+For the separate web development kit, run `python3 scripts/package-release.py --site /path/to/output` from the release repository. This uses `scripts/site-files.txt`. Share the resulting lab-site archive and checksum separately when requested. Extract it as a standalone skill and read `lab-site/SKILL.md`.

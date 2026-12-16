@@ -1,31 +1,10 @@
 # Compute-node mode
 
-> ⚠️ **Experimental.** The first full rotation has now run end to end on a live lab: the successor
-> was submitted at the warning, eight sessions drained, and the handoff completed. It also surfaced
-> three bugs, one of which stranded a session on the dying node — all fixed in v0.6.3. Supervise your
-> first rotation rather than trusting it overnight, and keep the pre-migration transcripts. They are
-> backed up automatically, and they are what made that session recoverable.
->
-> Verified: the unattended handoff at the walltime boundary, the host job starting the agent daemon
-> in the batch step, and sessions surviving a disconnect. Not yet verified: a rotation running clean
-> with these fixes in place — that happens at the next one.
+Run long-lived agent sessions in a permitted Slurm allocation. Supervise the first rotation and verify that the successor has access to the same files, CLIs and scheduler tools. Follow local cluster policy for resource requests and persistent allocations.
 
-Run the lab inside a scheduler allocation instead of on a login node, and rotate it automatically
-when that allocation ends.
-
-This is for people running Claude Code agents on an HPC cluster. If your agents live on a laptop or
-a server you own, you don't need any of this.
-
-## Why
-
-Long-lived agent sessions are memory-heavy. Seven of them, at roughly 300–500 MB each, do not fit on
-a shared login node — ours had 5.9 GB total and four cores, shared with everyone else on the cluster.
-The symptom is a machine that swap-thrashes until it becomes unusable for you *and* for every other
-user on it. That is not a leak you can fix; it's the wrong place to be running.
-
-A compute allocation solves it: our nodes have 80 cores and a terabyte, and asking for 8 cores and
-16 GB is both ample and unremarkable. The cost is that allocations **end**, which is what the rest of
-this document is about.
+The migration procedure below covers named Claude Code jobs. Codex participants use
+[thread bindings and host dispatch](multi-cli.md#slurm-host-mode). See the
+[mixed-runtime drill](drills/multi-cli-slurm.md) before rotating both runtimes.
 
 ## The model
 
@@ -84,25 +63,30 @@ unattended at 3am.
 `LAB_HOST_*` in `$LAB_HOME/lab.env`:
 
 ```bash
-LAB_HOST_PARTITION="${LAB_HOST_PARTITION:-defq}"   # set this to your cluster's partition
-LAB_HOST_CPUS="${LAB_HOST_CPUS:-8}"
-LAB_HOST_MEM="${LAB_HOST_MEM:-16G}"
-LAB_HOST_TIME="${LAB_HOST_TIME:-45-00:00:00}"
-LAB_HOST_WARN_HOURS="${LAB_HOST_WARN_HOURS:-8}"
-LAB_HOST_FORCE_AT_HOURS="${LAB_HOST_FORCE_AT_HOURS:-2}"
+# Leave these unset for scheduler defaults or choose values for this account.
+#LAB_HOST_PARTITION=
+#LAB_HOST_CPUS=
+#LAB_HOST_MEM=
+LAB_HOST_TIME=1-00:00:00
+LAB_HOST_WARN_HOURS=8
+LAB_HOST_FORCE_AT_HOURS=2
 ```
 
-Read when the **next** node is submitted, so a retune lands at the next rotation. It cannot change
+Host settings are read when the **next** node is submitted, so a retune lands at the next rotation. It cannot change
 the allocation you are sitting in — a running job's walltime cannot be extended, so pick it at
 submission.
+
+The daily task starts after `LAB_MAINT_HOUR` in the host timezone. To opt into a meeting schedule set `LAB_SCHEDULE_MEETINGS=1` and `LAB_MEETING_TIMES` in private `lab.env`. Each space-separated entry is an ISO weekday, hour (0–23) and action, such as `3:10:convene`. Check-ins need a configured manager. Each action runs at most once per day.
+
+With `LAB_NODE_WATCHERS=1`, use `LAB_SCAN_ROOTS` to choose colon-separated shared directories to monitor. The scan watcher stays off without those paths. Use `LAB_MEM_COMPUTE_COMMS` to list additional local compute commands.
 
 ## What moves, and what doesn't
 
 | | |
 |---|---|
 | **Follows the lab** | messaging, tasks, registries, knowledge map, transcripts (all on shared storage) |
-| **Runs from the host job** | daily maintenance, meeting cadence, memory/scan watchers — compute nodes have no `crond`, so the host job schedules them itself, stamp-guarded |
-| **Stays on a login node** | external reviewers, because they run where their binaries are installed. Their keepalive is the one thing left on `cron` |
+| **Runs from the host job** | daily maintenance, plus optional meetings (`LAB_SCHEDULE_MEETINGS=1`) and memory/scan watchers (`LAB_NODE_WATCHERS=1`) — compute nodes have no `crond`, so the host job schedules them itself, stamp-guarded |
+| **Stays on a login node** | External reviewers configured to run there. [Reviewer restarts](external-reviewers.md#optional-restarts) require separate scheduling. |
 | **Does not survive** | running processes and shells. Batch jobs you submitted are independent and outlive the node — record their ids |
 
 ## Where a session is born decides whether it survives

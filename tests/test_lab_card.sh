@@ -18,35 +18,35 @@ printf 'print("hi")\n' > "$E/scripts/run.py"
 printf 'metric\tvalue\nauroc\t0.83\n' > "$E/results.tsv"
 
 # --- scaffold + validate -----------------------------------------------------
-K add --statement "poreior beats thermo on 23S" --kind result --status open \
-  --setting "E.coli 23S, MINCOV=20, RNA004" --id CL1 >/dev/null
+K add --statement "model-a beats baseline on fixture A" --kind result --status open \
+  --setting "Simulated benchmark, N=20, fixture A" --id CL1 >/dev/null
 K card new "$E" --claim CL1 >/dev/null
 [ -f "$E/CARD.md" ] || fail "card new must scaffold CARD.md"
 grep -q "CL1" "$E/CARD.md"        || fail "scaffold must prefill claims: header"
-grep -q "MINCOV=20" "$E/CARD.md"  || fail "scaffold must prefill Setup from the claim's setting"
+grep -q "N=20" "$E/CARD.md"  || fail "scaffold must prefill Setup from the claim's setting"
 ok "card new scaffolds + prefills from the claim"
 
 K card check "$E/CARD.md" >/dev/null 2>&1 && fail "an unfilled STUB must FAIL check (empty sections)"
 ok "check rejects the unfilled stub"
 
 cat > "$E/CARD.md" <<EOF
-# CARD: poreior vs thermo on 23S
+# CARD: model-a vs baseline on fixture A
 claims: CL1    aim:     author: test    date: 2026-08-19
 
 ## Question
-Does poreior beat a thermodynamic prior on 23S?
+Does model-a beat the baseline on fixture A?
 
 ## Setup
-E.coli 23S rRNA, MINCOV=20, RNA004 embeddings.
+Simulated benchmark, N=20, features from fixture A.
 
 ## Implementation
-Ran scripts/run.py under conda env poreior (numpy 1.23).
+Ran scripts/run.py under conda env model-a (numpy 1.23).
 
 ## Outcome
 AUROC 0.83, logged in results.tsv.
 
 ## Limitations
-Single rRNA; no per-read control.
+Only one synthetic fixture was tested.
 
 ## Repro
 python scripts/run.py --out results.tsv
@@ -80,7 +80,7 @@ K confirm CL1 --status holds --card "$E/CARD.md" >/dev/null || fail "confirm --c
 K show CL1 | grep -q "card *:.*CARD.md" || fail "confirm --card must store the pointer"
 ok "confirm --card promotes to holds + records the pointer"
 
-K card show CL1 | grep -q "poreior vs thermo" || fail "card show must render the linked file"
+K card show CL1 | grep -q "model-a vs baseline" || fail "card show must render the linked file"
 ok "card show resolves the pointer and prints the card"
 
 # waiver path
@@ -91,7 +91,7 @@ K show CL2 | grep -qi "waiv" || fail "waiver reason must be recorded + shown"
 ok "confirm --no-card records an audited waiver"
 
 # link-card onto an already-holds claim (backfill), clearing the waiver
-K add --statement "same-card second claim" --kind result --status open --setting "same 23S run" --id CL3 >/dev/null
+K add --statement "same-card second claim" --kind result --status open --setting "same fixture A run" --id CL3 >/dev/null
 K confirm CL3 --status holds --no-card "backfill later" >/dev/null
 K link-card CL3 "$E/CARD.md" >/dev/null || fail "link-card must attach a valid card"
 K show CL3 | grep -q "card *:.*CARD.md" || fail "link-card must set the pointer (and clear the waiver)"
@@ -109,7 +109,7 @@ ok "insight/lesson/decision/fact are exempt (no card required)"
 # aim-log gate mirrors confirm
 A(){ python3 "$KNOW" aim "$@"; }
 mkdir -p "$T/decisions"
-printf '%s\n' '# Aim 1: root' '## Aim 1.1: child' '### Aim 1.1.2: leaf' > "$T/decisions/projectmindtree-draft-zac.txt"
+printf '%s\n' '# Aim 1: root' '## Aim 1.1: child' '### Aim 1.1.2: leaf' > "$T/decisions/aims.md"
 A seed --commit >/dev/null
 A log 1.1.2 --result "logged holds result" --setting "s" --status holds >/dev/null 2>&1 \
   && fail "aim log --status holds without a card must be BLOCKED"
@@ -144,7 +144,7 @@ mv "$E/CARD.moved" "$E/CARD.md"    # restore so a re-run is clean
 ok "maint audits card pointers and flags broken ones (stat only)"
 
 # --- confirm on an already-decided claim must NAME the escape route (link-card) ------------------
-# (poreior read the bare "confirm is for open claims" error as "no path exists" and reported a
+# (model-a read the bare "confirm is for open claims" error as "no path exists" and reported a
 #  gap that did not exist; the fix is that the failure names the verb that DOES work.)
 K add --statement "triaged before cards existed" --kind result --status open --setting s --id PRE1 >/dev/null
 python3 - "$T/knowledge.db" <<'PY'

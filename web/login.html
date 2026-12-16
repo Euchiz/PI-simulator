@@ -1,0 +1,13 @@
+<section id="gate" aria-labelledby="gate-title">
+  <div class="gate-brand"><b aria-hidden="true">R</b> Research Lab</div>
+  <h1 id="gate-title">Local portal</h1>
+  <p>Run <code>lab portal --browser</code> to open a signed-in tab, or enter a manual code below.</p>
+  <form id="unlock" autocomplete="off">
+    <label for="code">One-time code</label>
+    <input id="code" type="password" autocomplete="one-time-code" spellcheck="false" required autofocus maxlength="80">
+    <button class="save">Open portal</button>
+  </form>
+  <p id="gate-msg" role="status"></p>
+  <p class="fine">For a manual code, run <code>lab portal --serve</code> on this node and use the address it prints. Codes expire in 90 seconds. Tabs lock after 10 idle minutes.</p>
+</section>
+<script defer src="/tasks.js"></script>

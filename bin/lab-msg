@@ -10,19 +10,19 @@ cmd_send() {
   if [ "${1:-}" = "--force" ]; then force=1; shift; fi
   local to_raw="${1:?usage: lab send [--force] <to|@job-id> <subject> [body]}"; local subj="${2:?need subject}"; shift 2 || true
   local body="${*:-}"; [ -n "$body" ] || { [ -t 0 ] || body="$(cat)"; }
-  # validate the recipient against the active messenger list (unless --force)
-  local to
-  if [ "$force" = 1 ]; then
-    to="$(pkey "${to_raw#@}")"
-  else
-    to="$(python3 "$SELF/lab-roster" resolve "$to_raw")" \
-      || { echo "lab send: recipient not sent to. Pick a current target above, or use \`lab who\`, \`@<job-id>\`, or --force." >&2; return 1; }
-  fi
-  local from; from="$(resolve_self || true)"; from="$(pkey "${from:-${LAB_FROM:-$(project_for_dir || echo unknown)}}")"
+  local to flags=()
+  [ "$force" = 1 ] && flags=(--force)
+  to="$(python3 "$SELF/lab-roster" resolve "${flags[@]}" "$to_raw")" \
+    || { echo "lab send: recipient not sent to. Run lab who to check the recipient." >&2; return 1; }
+  [ -n "$to" ] || die "empty recipient"
+  [[ "$subj" != *$'\n'* && "$subj" != *$'\r'* ]] || die "subject must fit on one line"
+  local from; from="$(resolve_self || project_for_dir || echo unknown)"
   mkdir -p "$INBOX/$to"
-  [ -d "$INBOX/$to" ] || die "no inbox for '$to' — register it first"
-  local f="$INBOX/$to/$(stamp)__from-$(slug "$from")__$(slug "$subj").md"
-  cat > "$f" <<EOF
+  local temp f
+  temp="$(mktemp "$INBOX/$to/.mail-XXXXXXXX")" || die "could not create mail for '$to'"
+  f="$INBOX/$to/$(stamp)__from-$(slug "$from")__$(slug "$subj")__${temp##*.mail-}.md"
+  # Publish only complete messages. Simultaneous sends to the same subject get distinct files.
+  if ! cat > "$temp" <<EOF
 ---
 from: $from
 to: $to
@@ -33,45 +33,27 @@ status: unread
 
 $body
 EOF
+  then
+    rm -f -- "$temp"
+    die "could not write mail to '$to'"
+  fi
+  if ! mv -- "$temp" "$f"; then
+    rm -f -- "$temp"
+    die "could not deliver mail to '$to'"
+  fi
   echo "lab: message -> $to  ($(basename "$f"))"
-  wake_hint "$to" "$from" "$subj"
+  [ "$to" = "$from" ] || python3 "$SELF/lab-roster" wake "$to" || true
 }
 
-# The mail file is the durable record; it does not wake anyone, and a session cannot notice new mail on
-# its own (no watcher survives Claude Code's caps). So the wake-up is MANDATORY, not an option: without
-# it the recipient does not see the mail until it restarts. Waking is Claude Code's own cross-session
-# messaging (SendMessage): an idle session gets a new turn, a busy one reads it between tool calls. A
-# shell cannot send that -- the socket wire format is undocumented -- so print the exact call for the
-# sending agent to make. Resolves the lab key to the Claude session name, which SendMessage addresses.
-wake_hint() {
-  local to="$1" from="$2" subj="$3" name
-  name="$(python3 - "$to" <<'PY2' 2>/dev/null
-import json,glob,os,re,sys
-k=sys.argv[1]
-pk=lambda s: re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:50]
-best=None
-for f in glob.glob(os.path.expanduser("~/.claude/jobs/*/state.json")):
-    try: d=json.load(open(f))
-    except Exception: continue
-    if pk(d.get("name",""))==k:
-        t=os.path.getmtime(f)
-        if best is None or t>best[0]: best=(t,d.get("name"))
-if best: print(best[1])
-PY2
-)"
-  [ "$to" = "$from" ] && return 0                     # mail to yourself: nothing to wake
-  if [ -z "$name" ]; then
-    # an external reviewer (codex, agy …) is a daemon that polls its own inbox: nothing to wake
-    if cut -f1 "$LAB_HOME/external.tsv" 2>/dev/null | grep -qx "$to"; then
-      echo "↪ '$to' is an external reviewer; its daemon picks this up on its own. No wake-up needed."
-      return 0
-    fi
-    echo "↪ '$to' has no Claude session to wake; it reads this at its next start."
+cmd_wake() {
+  local to; to="$(pkey "${1:?usage: lab wake <recipient>}")"
+  [ -n "$to" ] || die "empty recipient"
+  local mail=( "$INBOX/$to/"*.md )
+  if [ ! -f "${mail[0]}" ]; then
+    echo "lab: '$to' has no unread mail"
     return 0
   fi
-  subj="${subj//\"/\'}"
-  echo "⚠ NOT RECEIVED until you wake them: sessions cannot see new mail on their own. Make this call now:"
-  echo "    SendMessage(to: \"$name\", message: \"lab mail from $from: $subj — run lab read\")"
+  python3 "$SELF/lab-roster" retry "$to"
 }
 
 cmd_broadcast() {
@@ -79,20 +61,18 @@ cmd_broadcast() {
   local subj="${1:?usage: lab broadcast <subject> <body>}"; shift || true
   local body="${*:-}"; [ -n "$body" ] || { [ -t 0 ] || body="$(cat)"; }
   [ -n "$body" ] || die "usage: lab broadcast <subject> <body>|<stdin>"
-  local sent=0 calls="" out
+  local sent=0 failures=0 out
   while read -r key; do
     [ -n "$key" ] || continue
-    out="$(cmd_send --force "$key" "$subj" "$body")"   # fan-out: reach every registered inbox
-    calls+="$(printf '%s\n' "$out" | grep '^    SendMessage(' || true)"$'\n'
-    sent=$((sent+1))
+    if out="$(cmd_send --force "$key" "$subj" "$body")"; then
+      printf '%s\n' "$out" | sed '1d'
+      sent=$((sent+1))
+    else
+      failures=$((failures+1))
+    fi
   done < <(grep '^- \*\*' "$REG" 2>/dev/null | sed -E 's/^- \*\*([^*]+)\*\*.*/\1/')
   echo "lab: broadcast to $sent sessions — \"$subj\""
-  # every recipient needs its own wake-up, or the broadcast sits unread until each one restarts
-  calls="$(printf '%s' "$calls" | grep -v '^$' || true)"
-  if [ -n "$calls" ]; then
-    echo "⚠ NOT RECEIVED until you wake them: sessions cannot see new mail on their own. Make EVERY call:"
-    printf '%s\n' "$calls"
-  fi
+  [ "$failures" = 0 ] || die "could not write mail for $failures recipient(s)"
 }
 
 cmd_inbox() {
@@ -112,21 +92,26 @@ cmd_inbox() {
 cmd_read() {
   ensure_init
   reconcile_self   # if this session was renamed, its mail follows it before we read
+  local notice=0
+  if [ "${1:-}" = "--notice" ]; then notice=1; shift; fi
   local self; self="$(pkey "$(resolve_self || true)")"
   local n; n="$(pkey "${1:-$self}")"; [ -n "$n" ] || die "usage: lab read <project>"
-  # Only CONSUME your OWN inbox. Reading someone ELSE's inbox PEEKS (shows, leaves unread): on
-  # 2026-08-13 a background poll running `lab read manager` from another session consumed the
-  # manager's mail and a message stalled 13h. A cross-inbox read must NEVER mark another's mail read.
+  # Reading another agent's inbox must always leave those messages unread.
   local consume=1
   [ -n "${1:-}" ] && [ "$n" != "$self" ] && consume=0
-  local any=0
+  local any=0 lock
+  if [ "$consume" = 1 ]; then
+    python3 "$SELF/lab-roster" check-inbox "$n" >/dev/null || return
+  fi
   mkdir -p "$INBOX/$n/.read"   # ad-hoc inboxes (e.g. codex replies to an unregistered name) lack it
+  if [ "$consume" = 1 ]; then
+    exec {lock}>"$INBOX/$n/.read.lock"
+    flock "$lock" || die "could not lock inbox '$n'"
+  fi
   for f in "$INBOX/$n"/*.md; do
     [ -e "$f" ] || continue; any=1
     echo "════════════════════════════════════════"
-    # crash-safe ordering: a message is moved to .read ONLY AFTER it prints in full. If cat fails
-    # or is interrupted, it stays in the inbox for the next read (an unseen message must never be
-    # silently consumed — the 2026-08-19 loss class). mv failure also leaves it unread.
+    # Mark mail as read only after the entire message has printed successfully.
     if cat "$f"; then
       echo
       [ "$consume" = 1 ] && { mv "$f" "$INBOX/$n/.read/" 2>/dev/null || true; }
@@ -137,7 +122,16 @@ cmd_read() {
     local keep=""; for f in "$INBOX/$n"/*.md; do [ -e "$f" ] && keep+="$(basename "$f")"$'\n'; done
     printf '%s' "$keep" > "$INBOX/$n/.watch-announced"
   fi
-  if [ "$any" != 1 ]; then echo "[$n] inbox empty"
+  if [ "$consume" = 1 ]; then
+    if [ -f "$LAB_HOME/.codex-wakes/$n" ]; then
+      if ! timeout 5 "${LAB_CODEX_QUEUE_PYTHON:-python3}" "$SELF/lab-roster" ack-codex "$n"; then
+        echo "lab: could not withdraw the queued Codex notice; inbox read completed." >&2
+      fi
+    fi
+    exec {lock}>&-
+  fi
+  if [ "$any" != 1 ] && [ "$notice" = 1 ]; then echo "Lab mail already collected."
+  elif [ "$any" != 1 ]; then echo "[$n] inbox empty"
   elif [ "$consume" = 0 ]; then
     echo "(peeked '$n' — NOT your inbox, so its mail is left UNREAD; only the owner's own \`lab read\` consumes it)"
   fi
@@ -149,31 +143,11 @@ watch_emit() {
   local from subj
   from="$(sed -n 's/^from: //p' "$f" | head -1)"
   subj="$(sed -n 's/^subject: //p' "$f" | head -1)"
-  echo "NEW lab message — from ${from:-?}: ${subj:-(no subject)}  → run: ~/lab/bin/lab read"
+  echo "NEW lab message — from ${from:-?}: ${subj:-(no subject)}  → run: lab read"
 }
 
-# ONE-SHOT watcher: waits for the next unannounced message, prints it, and EXITS.
-#
-# Run it as a BACKGROUND command (Bash tool, run_in_background: true). The harness wakes the session
-# when it exits, so the session is woken exactly once per arrival and costs nothing while idle.
-#
-# Why not the old endless loop under Monitor: Claude Code 2.1.280 caps Monitor at 30 minutes even
-# when persistent is requested, so an endless watcher expired every half hour and every session spent
-# a turn re-arming it. Background commands are not capped (verified 2026-09-22: armed 18:20:53, fired
-# 18:55:54 on a message sent 35 min later, 1 s after it landed).
-#
-# NOTHING IS MISSED BETWEEN ARMINGS. "Unread" is simply a *.md file still in the inbox (lab read
-# moves them to .read/). A new watcher fires IMMEDIATELY if any unread message it has not already
-# announced is present -- so mail that arrived while the agent was replying is caught the instant it
-# re-arms. Announced-but-unread messages are remembered in .watch-announced so re-arming does not
-# re-fire on them in a loop.
-#
-# Cheap by construction: one `ls` of ONE tiny inbox dir per poll, never a scan. ~/lab is NFS and
-# inotify is unreliable there, hence polling.
+# Keep the retired watch command for older callers. Live delivery uses wake_hint.
 cmd_watch() {
-  # RETIRED 2026-10-01. Claude Code caps both the Monitor tool and background commands, so no watcher
-  # can stay armed. Live wake-ups use Claude Code's own cross-session messaging (SendMessage) -- see
-  # wake_hint. Kept so an old instruction to arm it says so instead of silently waiting.
   echo "lab watch: retired — nothing to arm. Read mail with: lab read. A 'lab mail' nudge from another session means run lab read."
   return 0
 }
@@ -236,6 +210,7 @@ case "$cmd" in
   send)           cmd_send "$@";;
   broadcast)      cmd_broadcast "$@";;
   inbox)          cmd_inbox "$@";;
+  wake)           cmd_wake "$@";;
   read)           cmd_read "$@";;
   watch)          cmd_watch "$@";;
   -h|--help|help) exec bash "$SELF/lab" help messaging;;

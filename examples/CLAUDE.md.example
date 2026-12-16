@@ -5,7 +5,11 @@
 You are one of several Claude sessions on a shared program, coordinating through `$LAB_HOME`
 via the `lab` CLI. You are identified by your **session name**; the CLI resolves it.
 
-**Inbox:** `lab read` (a SessionStart hook runs this for you; run again anytime).
+Consult `lab-use` when a step involves shared lab resources or operations, including bench supplies, tools, data, papers, aims, results, agents, mail, tasks, meetings, deadlines, jobs or system status. This includes steps you choose during a larger task. Use `lab help` to discover other commands.
+
+Ask the PI in chat for a blocking decision. Also run `lab decision "one-line question"` once for a blocking decision or requested reminder. Routine questions and updates stay in chat. The PI clears reminders in the terminal portal.
+
+**Inbox:** `lab read` (the optional startup briefing leaves mail unread).
 
 **Messaging:** `lab who` to see who is reachable, then `lab send <session> "<subject>" "<body>"`.
 `lab send` only delivers to a CURRENT session — if the name is stale/renamed/unknown it refuses

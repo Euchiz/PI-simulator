@@ -343,7 +343,7 @@ function detailAim(a){
   if (a.parent) h += `<div class="kv"><b>parent</b> <span class="linkbtn" data-aim="${esc(a.parent)}">${esc(a.parent)}</span></div>`;
   if (kids.length) h += `<div class="kv"><b>children</b> ${kids.map(k => `<span class="linkbtn" data-aim="${esc(k)}">${esc(k)}</span>`).join(" · ")}</div>`;
   if (pend.length){
-    h += `<h3>Pending tree edits (need Zac's approval)</h3>`;
+    h += `<h3>Pending tree edits (need the PI's approval)</h3>`;
     for (const p of pend) h += `<div class="warnbox"><b>#${p.pid} ${esc(p.op)}</b> — ${esc(p.rationale || "")}
       <div class="note">by ${esc(p.by)} ${esc(p.at)}</div></div>`;
   }

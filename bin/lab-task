@@ -11,7 +11,9 @@ Model (deliberate):
 
 SQLite at $LAB_HOME/tasks.db. NFS-safe: flock-guarded writes, rollback journal.
 """
-import sqlite3, sys, os, re, json, fcntl, argparse, datetime, subprocess
+import sqlite3, sys, os, fcntl, argparse, datetime, subprocess
+
+from lab_identity import pkey, resolve_self
 
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -20,18 +22,10 @@ LOCK = os.path.join(LAB, ".tasks.lock")
 OPEN_STATES = ("open", "taken")
 
 def now(): return datetime.datetime.now().isoformat(timespec="seconds")
-def pkey(s):
-    return re.sub(r"-+$","",re.sub(r"^-+","",re.sub(r"[^a-z0-9]+","-",(s or "").lower())))[:50]
+LOCAL_UI = __name__ == "lab_terminal_tasks"
 
 def me():
-    jd, sid = os.environ.get("CLAUDE_JOB_DIR",""), os.environ.get("CLAUDE_CODE_SESSION_ID","")
-    for c in [os.path.join(jd,"state.json") if jd else "",
-              os.path.join(os.path.dirname(jd),"state.json") if jd else "",
-              os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]:
-        if c and os.path.isfile(c):
-            try: return pkey(json.load(open(c)).get("name",""))
-            except Exception: pass
-    return pkey(os.environ.get("LAB_FROM","")) or "unknown"
+    return resolve_self() or ("owner" if LOCAL_UI else "unknown")
 
 def die(msg, code=1): print(f"lab task: {msg}", file=sys.stderr); sys.exit(code)
 
@@ -62,10 +56,10 @@ def notify(to, subj, body):
     """Send an inbox notice. --force: the task record is durable, so the notice should
     land even if the recipient is currently idle/stale and reads it when it returns."""
     to = pkey(to or "")
-    if not to or to == me(): return
+    if LOCAL_UI or not to or to == me(): return
     try:
-        r = subprocess.run([os.path.join(LAB,"bin","lab"),"send","--force",to,subj,body],
-                           capture_output=True, text=True, timeout=20,
+        r = subprocess.run([os.path.join(os.path.dirname(__file__),"lab"),"send","--force",to,subj,body],
+                           capture_output=True, text=True, timeout=25, check=True,
                            env={**os.environ, "LAB_HOME": LAB})
         # pass the wake-up through: a notice nobody wakes for is a notice nobody reads
         for line in (r.stdout or "").splitlines():
@@ -101,8 +95,8 @@ def cmd_add(a):
         notify(t, f"[task #{tid}] can you help? — {a.title}",
                f"You were tagged on task #{tid} (a SUGGESTION, not an assignment — see if you can help).\n\n"
                f"TITLE: {a.title}\n\n{a.desc}\n\n"
-               f"  ~/lab/bin/lab task show {tid}\n"
-               f"  ~/lab/bin/lab task take {tid}     # claim it (fails if someone already took it)\n"
+               f"  lab task show {tid}\n"
+               f"  lab task take {tid}     # claim it (fails if someone already took it)\n"
                f"If you can't help, ignore this — someone else can take it.\nCreator: {who}")
         print(f"  tagged {t} (notice sent)")
     if not tags: print("  (untagged — open for anyone to take)")
@@ -177,7 +171,7 @@ def _close(a, new_status):
     verb = "COMPLETED" if new_status=="done" else "FAILED"
     notify(r["created_by"], f"[task #{a.id}] {verb} by {who} — {r['title']}",
            f"Task #{a.id} you created was marked {verb} by {who}.\n\nTITLE: {r['title']}\n"
-           f"NOTE: {a.note or '(none)'}\n\n  ~/lab/bin/lab task show {a.id}")
+           f"NOTE: {a.note or '(none)'}\n\n  lab task show {a.id}")
 
 def cmd_done(a):   _close(a, "done")
 def cmd_fail(a):   _close(a, "failed")
@@ -205,7 +199,7 @@ def cmd_tag(a):
     notify(t, f"[task #{a.id}] can you help? — {r['title']}",
            f"You were tagged on task #{a.id} (a suggestion — see if you can help).\n\n"
            f"TITLE: {r['title']}\n\n{r['description']}\n\n"
-           f"  ~/lab/bin/lab task show {a.id}\n  ~/lab/bin/lab task take {a.id}\nTagged by: {who}")
+           f"  lab task show {a.id}\n  lab task take {a.id}\nTagged by: {who}")
 
 def build():
     p=argparse.ArgumentParser(prog="lab task"); s=p.add_subparsers(dest="c", required=True)

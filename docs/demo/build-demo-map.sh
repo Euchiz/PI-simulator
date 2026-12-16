@@ -7,7 +7,7 @@
 #
 # Two uses:
 #   1. See what a populated knowledge map looks like before committing your own project to one.
-#   2. Regenerate the README figure after a UI change.
+#   2. Regenerate the knowledge map guide figure after a UI change.
 #
 #   ./docs/demo/build-demo-map.sh [target-dir]     # default: ./.demo-lab
 #   open <target-dir>/DEMO_MAP.html
@@ -25,7 +25,7 @@ K(){ python3 "$BIN/lab-know" "$@"; }
 A(){ python3 "$BIN/lab-know" aim "$@"; }
 
 mkdir -p "$LAB/decisions" "$LAB/inbox"
-cat > "$LAB/decisions/projectmindtree-draft-zac.txt" <<'TREE'
+cat > "$LAB/decisions/aims.md" <<'TREE'
 # Aim 1: Deliver an individualised neoantigen mRNA therapy that extends recurrence-free survival in resected melanoma
 ## Aim 1.1: Identify true tumour-specific neoantigens from one resection specimen
 ### Aim 1.1.1: Call somatic variants at clinically usable sensitivity from WES + RNA-seq

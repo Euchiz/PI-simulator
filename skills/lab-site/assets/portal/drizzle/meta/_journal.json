@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796729495663,
+      "tag": "0000_supply_rack",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796855193033,
+      "tag": "0001_decision_request",
+      "breakpoints": true
+    }
+  ]
+}

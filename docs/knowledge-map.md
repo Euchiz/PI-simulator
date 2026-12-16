@@ -80,7 +80,7 @@ lab claim link-card <id> <path>   # attach (or backfill) a card
 lab claim review --no-card        # results still owing one
 ```
 
-A nightly audit stats every card pointer and flags the ones whose files have gone.
+`lab know maint` checks card paths and reports missing files. It also imports candidate claims from lab records and rebuilds the map. The managed Slurm host schedules this maintenance daily.
 
 ## The visualizer
 
@@ -93,17 +93,18 @@ aim tree as a graph you can pan, zoom and click; every claim with its setting, p
 claims and its card rendered inline; filters for what rots quietly — claims attached to no aim,
 holds-results missing a card, card pointers that no longer resolve.
 
-Regenerated nightly. `lab know export` emits the same snapshot as JSON if you'd rather query it.
+Use `lab know export` for a JSON snapshot.
 
-## Try it without committing your project
+## Example map
+
+![Synthetic aim tree with verdicts and evidence. The selected aim shows a superseded claim alongside its replacement.](knowledge-map.png)
+
+The example uses synthetic results. To explore the interactive map from the release directory,
+run the following command with a fresh destination, then open `DEMO_MAP.html` there.
 
 ```bash
-./docs/demo/build-demo-map.sh /tmp/demo-lab   # then open /tmp/demo-lab/DEMO_MAP.html
+./docs/demo/build-demo-map.sh "$(mktemp -d)"
 ```
-
-Builds the illustrative map shown in the README — a personalised neoantigen mRNA vaccine programme
-for resected melanoma, with synthetic numbers — so you can click through a populated aim tree,
-a superseded claim and an experiment card before pointing this at real work.
 
 ## Design notes
 

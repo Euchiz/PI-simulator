@@ -7,15 +7,15 @@ The failure it exists to stop: an agent thinks of a reference, has no copy, and 
 details from memory, writing *"I don't have this paper at hand, but it reports…"*. Then a
 plausible-sounding number reaches a slide. With the registry there are only two honest outcomes. The
 paper is here and the agent quotes the text with a page number, or the paper is **wanted**, and the
-agent says so.
+agent says so. The examples below use a fictional paper and a DOI supplied by the user.
 
 ```bash
-lab lit find PORE-cupine              # by method name, title, author, year, topic
-lab lit show aw2020porecupine         # record + card (what it says, with page refs)
-lab lit grep aw2020porecupine 'one-class SVM'     # check a detail; hits come with page numbers
-lab lit grep --all 'AcIm'             # which of our papers say this?
-lab lit text aw2020porecupine --pages 3-5
-lab lit add 10.1093/nar/gkae1117      # register by DOI; full text fetched when open access
+lab lit find Sample-Map              # by method name, title, author, year, topic
+lab lit show lee2020samplemap         # record + card (what it says, with page refs)
+lab lit grep lee2020samplemap 'baseline'     # check a detail; hits come with page numbers
+lab lit grep --all 'calibration'             # which of our papers say this?
+lab lit text lee2020samplemap --pages 3-5
+lab lit add "$DOI"      # register by DOI; full text fetched when open access
 lab lit add --pdf paper.pdf --move    # register a PDF you hold; identified from its own text
 lab lit want <doi> --why "…"          # we need it and cannot get it
 lab lit attach <id> <pdf> [--supp]    # supply the PDF for a wanted paper, or add a supplement
@@ -33,15 +33,14 @@ $LAB_LIT_DIR/<id>/paper.pdf     the paper
 ```
 
 The database (`$LAB_HOME/literature.db`) stores paths relative to `$LAB_LIT_DIR`, so the store moves
-with one `mv` and one line in `lab.env`. Ids look like `aw2020porecupine` (first author, year, then the
+with one `mv` and one line in `lab.env`. Ids look like `lee2020samplemap` (first author, year, then the
 method name or first title word). `--aliases` holds the names agents will actually search by
-(`PORE-cupine`). Searching for `porecupine`, `PORE-cupine` or `pore cupine` finds it either way.
+(`Sample-Map`). Searching for `samplemap`, `Sample-Map` or `sample map` finds it either way.
 
 ## Why each record is checked against the PDF
 
-A PDF's file name says nothing reliable about its contents. The first real collection had a
-`TPP.pdf` that was another paper's supplement, a `curlcake_IVT_protocol.pdf` that was a DRS-error
-paper, and a `RASPv2.pdf` that was a 2 KB bot-check web page saved under a `.pdf` name. So:
+A file with a PDF extension can contain the wrong paper, a supplement or an HTML response.
+The registry checks the contents before accepting a file.
 
 - A file that is not a PDF is refused outright.
 - A PDF given with a DOI must contain that record's title on its first pages. If it doesn't, the add
@@ -50,10 +49,9 @@ paper, and a `RASPv2.pdf` that was a 2 KB bot-check web page saved under a `.pdf
   search. A candidate is accepted only if at least 80% of its title words appear on the first pages.
   If nothing matches it says so, rather than guessing.
 
-Identifiers get the same treatment. OpenAlex merges a preprint with its published version, and it
-once gave a 2026 Nature Methods paper the PMID of its 2025 bioRxiv preprint. So PMID and PMCID come
-from an exact-DOI match at Europe PMC. A PMID from anywhere else is accepted only once PubMed confirms
-it carries the same DOI.
+A preprint and its published version can have different identifiers. The registry looks up PMID
+and PMCID by exact DOI at Europe PMC. It accepts a PMID from another source only when PubMed
+confirms the DOI.
 
 ## Getting full text without a person
 

@@ -11,11 +11,11 @@ if [ -f "$LAB_HOME/lab.env" ]; then
   else echo "lab: WARNING — $LAB_HOME/lab.env has a syntax error and was IGNORED (values with spaces need quotes). Check: bash -n $LAB_HOME/lab.env" >&2; fi
 fi
 
-# Standalone health job, NOT a Claude session: if launched from one (`lab health` in a
+# Standalone health job: if launched from an agent (`lab health` in a
 # session) don't inherit its identity, or resolve_self would sign the alert with the
 # launcher's name instead of the health job's.
-unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID
-export PATH="$HOME/.local/bin:$SELF:/usr/local/bin:/usr/bin:/bin"
+unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
+export PATH="$SELF:$PATH"
 TS="$(date +%Y-%m-%d)"
 LOG="$LAB_HOME/HEALTH.md"
 
@@ -96,11 +96,17 @@ EOF
 
 # The judgement pass is optional and model-agnostic: set LAB_JUDGE=0 to skip it
 # (you still get the raw facts), or point LAB_JUDGE_CMD at any prompt-in/text-out CLI.
-if [ "${LAB_JUDGE:-1}" = "0" ]; then
+if [ "${LAB_JUDGE:-0}" = "0" ]; then
   VERDICT=""
 else
+  if [ -n "${LAB_JUDGE_CMD:-}" ]; then
+    read -r -a judge <<< "$LAB_JUDGE_CMD"
+  else
+    judge=(claude -p)
+    if [ -n "${LAB_JUDGE_MODEL:-}" ]; then judge+=(--model "$LAB_JUDGE_MODEL"); fi
+  fi
   VERDICT="$(printf '%s\n%s\n' "$INSTR" "$FACTS" \
-    | ${LAB_JUDGE_CMD:-claude -p --model ${LAB_JUDGE_MODEL:-sonnet}} 2>/dev/null)"
+    | "${judge[@]}" 2>/dev/null)"
 fi
 [ -n "$VERDICT" ] || VERDICT="OK: (judgment unavailable — see heuristic flags in data below)"
 
@@ -123,8 +129,8 @@ if printf '%s' "$VERDICT" | head -1 | grep -qiE '^FLAG'; then
   mkdir -p "$LAB_HOME/alerts"
   cp "$LOG" "$LAB_HOME/alerts/$TS.md"
   SUMMARY="$(printf '%s' "$VERDICT" | tail -n +2 | head -6)"
-  HEALTH_TO="${LAB_TECHNICIAN:-${LAB_MANAGER:-lab-manager}}"
-  LAB_FROM="lab-health" "$SELF/lab" send --force "$HEALTH_TO" "health check — issues to review ($TS)" \
+  HEALTH_TO="${LAB_TECHNICIAN:-${LAB_MANAGER:-}}"
+  [ -n "$HEALTH_TO" ] && LAB_FROM="lab-health" "$SELF/lab" send --force "$HEALTH_TO" "health check — issues to review ($TS)" \
     "$SUMMARY
 
 Full report: $LAB_HOME/HEALTH.md" >/dev/null 2>&1 || true

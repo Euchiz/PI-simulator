@@ -48,7 +48,7 @@ def clean_md(s):
     return re.sub(r"\s+", " ", s).strip()
 
 def is_fragment(s):
-    # parser debris, not a claim (wet-lab 2026-08-19): a mid-sentence selection-criteria parenthetical
+    # parser debris, not a claim: a mid-sentence selection-criteria parenthetical
     # captured with a trailing ARROW. Keep this NARROW — an unbalanced-parens/trailing-dash test
     # false-positives on real headlines truncated mid-paren or mid-word, so only the two genuine
     # fragment signals: a trailing arrow, or a bare short pure-parenthetical (no verb).
@@ -125,7 +125,7 @@ def extract_from_post(path, skips):
         wi = col_index(header, "why", "reason", "killed", "impossibility", "produced", "could not")
         killed_col = col_index(header, "killed")          # a 'killed by' column => the table IS retractions
         # retraction context: the heading/prose above says these claims were retracted/killed/died/withdrawn.
-        # "died"/"withdrawn" (ont-fm's variant) must count, not just the literal word "retract".
+        # "died"/"withdrawn" must count, not just the literal word "retract".
         ctx_retract = bool(re.search(r"retract|\bkill|\bdied\b|withdrawn|refuted|casualt|\bdead\b", ctx.lower()))
         is_result_tbl = any(RESULT_METRIC_RE.search(clean_md(h)) for h in header)
         if ci >= 0 and (si >= 0 or killed_col >= 0 or ctx_retract):
@@ -145,7 +145,7 @@ def extract_from_post(path, skips):
                                    status_reason=(why or raw), source=src, author=session, date=date))
         elif is_result_tbl:
             # method x metric result table -> one open result claim per row, statement built by
-            # pairing each metric HEADER with its numeric cell ("poreior_caller — Spearman +0.380; MCC +0.482")
+            # pairing each metric HEADER with its numeric cell
             for r in rows:
                 if not r or not clean_md(r[0]): continue
                 label = clean_md(r[0])
@@ -194,9 +194,9 @@ def extract_branches(path, skips):
                              mechanism=clean_md(head)[:120], source=os.path.basename(path)))
     return branches
 
-# board notes demonstrably carry results (poreior's 0.675, morpheus's +0.0425 went ONLY to the board).
+# Some results appear only in board notes.
 # result-signal heuristic: a decimal metric or a result keyword. Notes with neither (announcements/plans)
-# are skipped + reported; the rest land status=open — the review queue is the filter (manager 2026-08-19).
+# are skipped + reported; the rest land status=open — the review queue is the filter.
 BOARD_RESULT_RE = re.compile(
     r"\d\.\d\d|[+\-−]\s?\d*\.\d+|reproduc|negative|beats|earns|purity|auroc|spearman|\bmcc\b|slope|"
     r"separat|\bnull\b|refut|retract|validated|significan|p[≈=]|falsif|correction", re.I)
@@ -257,18 +257,14 @@ def main():
     ap.add_argument("--posts", action="store_true", help="only meeting posts")
     ap.add_argument("--decisions", action="store_true", help="only decisions/ (branch extraction)")
     ap.add_argument("--branches", action="store_true",
-                    help="regenerate the DEPRECATED branch layer from decisions/. OFF by default since "
-                         "2026-08-20: every generated row had zero claims and the names were slugify "
-                         "artifacts; aims carry the structure now. Kept so it stays recoverable.")
+                    help="regenerate the deprecated branch layer from decisions/. Use aims for new projects.")
     ap.add_argument("--no-board", dest="no_board", action="store_true", help="skip BOARD.md notes")
     ap.add_argument("--board-days", dest="board_days", type=int, default=BOARD_DAYS,
                     help=f"only board notes from the last N days (default {BOARD_DAYS}; 0 = all)")
     ap.add_argument("--limit", type=int, default=0, help="cap files (for a quick look)")
     a = ap.parse_args()
     do_posts = a.posts or not a.decisions
-    # BRANCH layer DEPRECATED 2026-08-20 (manager-recommended, Zac-consulted): the nightly maint was
-    # regenerating 15 branch rows that no claim referenced, with slugify-mangled names, from ONE file's
-    # "## BRANCH" headings. Opt-in only now — otherwise any cleanup silently undid itself at 08:21.
+    # Leave legacy branch extraction off unless requested.
     do_dec   = a.branches and (a.decisions or not a.posts)
     do_board = not a.no_board and not a.posts and not a.decisions   # board is part of the full default seed
 

@@ -119,7 +119,7 @@ ext_setup() {
 #LAB_EXT_TIMEOUT=900                        # seconds per request
 #LAB_EXT_INTERVAL=30                        # inbox poll seconds
 #LAB_EXT_BACKOFF=900                        # sleep after a rate limit
-# Tool settings belong here too, e.g.:  #MY_CLI_MODEL=gpt-6-astra
+# Tool settings belong here too, e.g.:  #MY_CLI_MODEL=your-model
 AENV
     echo "lab ext: created $pkg/agent.env"
   fi
@@ -228,7 +228,9 @@ agent_send() {
   local subj="${1:?usage: lab ext <agent> send <subject> <body>}"; shift || true
   local body="${*:-}"; [ -n "$body" ] || { [ -t 0 ] || body="$(cat)"; }
   [ -n "$body" ] || die "need a body"
-  local me="${LAB_FROM:-${LAB_MANAGER:-lab-manager}}"
+  local me
+  me="$("$LAB" name 2>/dev/null)" || me="${LAB_FROM:-${LAB_MANAGER:-}}"
+  [ -n "$me" ] || die "Register this session before sending to a reviewer."
   LAB_FROM="$me" "$LAB" send "$KEY" "$subj" "$body"
   echo "sent to $KEY as '$me' — read the reply with:  lab read $me"
   echo "(same subject later = same conversation; new subject = fresh session)"

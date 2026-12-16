@@ -12,11 +12,12 @@ Companion to (not a replacement for) `lab data` (find verified X) and git (code/
 """
 import sqlite3, sys, os, re, argparse, datetime, hashlib, json, subprocess
 
+from lab_identity import resolve_self
+
 HOME   = os.path.expanduser("~")
 LAB    = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
 DB     = os.path.join(LAB, "knowledge.db")
 LOCK   = os.path.join(LAB, ".knowledge.lock")
-ROSTER = os.path.join(LAB, ".roster.tsv")
 
 KINDS    = ("result", "insight", "decision", "settled-fact", "method-lesson")
 STATUSES = ("open", "holds", "null", "retracted", "superseded", "confounded")
@@ -30,30 +31,6 @@ def die(msg, code=1): print(f"lab claim: {msg}", file=sys.stderr); sys.exit(code
 def slug(s):
     s = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
     return s[:40] or "claim"
-
-def pkey(s):   # roster/name normalizer, matching lab-data
-    return re.sub(r"-+$", "", re.sub(r"^-+", "", re.sub(r"[^a-z0-9]+", "-", (s or "").lower())))[:50]
-
-def resolve_self():   # who is calling — mirror lab-data: state.json name, roster-by-jobid, then LAB_FROM
-    jd  = os.environ.get("CLAUDE_JOB_DIR", "")
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    for c in [os.path.join(jd, "state.json") if jd else "",
-              os.path.join(os.path.dirname(jd), "state.json") if jd else "",
-              os.path.join(HOME, ".claude", "jobs", sid.split("-")[0], "state.json") if sid else ""]:
-        if c and os.path.isfile(c):
-            try:
-                n = pkey(json.load(open(c)).get("name", ""))
-                if n: return n
-            except Exception: pass
-    m = re.search(r"/jobs/([0-9a-f]+)", jd)   # roster fallback: jobid -> current agent name
-    if m:
-        try:
-            with open(ROSTER) as f:
-                for line in f:
-                    p = line.rstrip("\n").split("\t")
-                    if len(p) >= 2 and p[0] == m.group(1): return pkey(p[1])
-        except Exception: pass
-    return pkey(os.environ.get("LAB_FROM", ""))
 
 def mkid(con, statement, setting):
     base = slug(statement)
@@ -489,7 +466,7 @@ def cmd_aim_show(a):
     if not ev: print(f"    (none logged — `lab aim log {a.id} --result … --setting …`)")
     pend = con.execute("SELECT * FROM aim_pending WHERE aim_id=? AND status='pending' ORDER BY pid", (a.id,)).fetchall()
     if pend:
-        print("  PENDING edits (awaiting Zac):")
+        print("  PENDING edits (awaiting the PI):")
         for p in pend: print(f"    #{p['pid']} {p['op']}: {p['payload'] or ''} — {p['rationale'] or ''} (by {p['proposed_by']})")
 
 def cmd_aim_log(a):
@@ -543,13 +520,13 @@ def cmd_aim_propose(a):
                     "VALUES (?,?,?,?,?,?, 'pending')",
                     (a.op, a.id, json.dumps(payload), resolve_self() or "unknown", now(), a.rationale))
         pid = con.execute("SELECT last_insert_rowid()").fetchone()[0]; con.commit()
-    print(f"proposed #{pid}: {a.op} on {a.id} — awaiting Zac (`lab aim approve {pid} --by zac`)")
+    print(f"proposed #{pid}: {a.op} on {a.id} — awaiting the PI (`lab aim approve {pid} --by pi`)")
 
 def cmd_aim_pending(a):
     con = connect()
     rows = con.execute("SELECT * FROM aim_pending WHERE status='pending' ORDER BY pid").fetchall()
     if not rows: print("(no pending tree edits)"); return
-    print(f"PENDING tree edits ({len(rows)}) — Zac approves/rejects:")
+    print(f"PENDING tree edits ({len(rows)}) — the PI approves/rejects:")
     for p in rows:
         print(f"  #{p['pid']}  {p['op']} on {p['aim_id'] or '(new)'}  {p['payload'] or ''}")
         print(f"       {p['rationale'] or ''}  (by {p['proposed_by']} {(p['proposed_at'] or '')[:10]})")
@@ -578,9 +555,9 @@ def cmd_aim_reject(a):
     print(f"rejected #{a.pid} (kept for the record)")
 
 def cmd_aim_set(a):
-    # live fast path: Zac decided in-session -> apply now, record approver. Refuses without --approved-by.
+    # live fast path: the PI decided in-session -> apply now, record approver. Refuses without --approved-by.
     if not a.approved_by:
-        die("`lab aim set` refuses without --approved-by (Zac's live decision). To queue for approval:\n"
+        die("`lab aim set` refuses without --approved-by (the PI's live decision). To queue for approval:\n"
             f"  lab aim propose set-verdict {a.id} --verdict {a.verdict or '<v>'} --why '…' --rationale '…'")
     if not a.verdict or a.verdict not in VERDICTS: die(f"--verdict must be one of {VERDICTS}")
     with WriteLock():
@@ -601,7 +578,7 @@ def _parse_aim_draft(path):
     return aims
 
 def cmd_aim_seed(a):
-    path = a.file or os.path.join(LAB, "decisions", "projectmindtree-draft-zac.txt")
+    path = a.file or os.path.join(LAB, "decisions", "aims.md")
     if not os.path.isfile(path): die(f"seed draft not found: {path}")
     aims = _parse_aim_draft(path)
     if not aims: die(f"no `# Aim N: …` headings parsed from {path}")
@@ -771,7 +748,7 @@ header{padding:12px 18px;border-bottom:1px solid var(--line)}header h1{margin:0;
 </style></head><body>
 <header><h1>Aims Tree <span id="gen"></span></h1><div class="legend" id="legend"></div></header>
 <div id="pbanner"></div>
-<div id="wrap"><div id="tree"></div><div id="panel"><div class="muted">Click a node for its verdict, history, and evidence. Amber ● marks pending edits awaiting Zac.</div></div></div>
+<div id="wrap"><div id="tree"></div><div id="panel"><div class="muted">Click a node for its verdict, history, and evidence. Amber ● marks pending edits awaiting the PI.</div></div></div>
 <script>
 const DATA=__DATA__;
 const V={proposed:'#9aa0a6',active:'#4285f4',claimed:'#34a853',likely:'#12a594',falsified:'#ea4335',deferred:'#f9ab00',retired:'#77797c'};
@@ -796,7 +773,7 @@ function detail(a){
   const v=el('div','vline');const bg=el('span','badge',a.verdict);bg.style.background=V[a.verdict]||'#999';v.append(bg);if(a.why)v.append(el('span','why','  '+a.why));p.append(v);
   if(a.updated_by)p.append(el('div','meta','verdict by '+a.updated_by+(a.updated?' · '+a.updated:'')));
   if(a.note)p.append(el('div','note',a.note));
-  if(a.pending.length){const b=el('div','pendbox');b.append(el('h3',null,'Pending edits — awaiting Zac'));a.pending.forEach(q=>b.append(el('div','pi','#'+q.pid+' '+q.op+': '+q.payload+' — '+q.rationale+' (by '+q.by+')')));p.append(b);}
+  if(a.pending.length){const b=el('div','pendbox');b.append(el('h3',null,'Pending edits — awaiting the PI'));a.pending.forEach(q=>b.append(el('div','pi','#'+q.pid+' '+q.op+': '+q.payload+' — '+q.rationale+' (by '+q.by+')')));p.append(b);}
   if(a.history.length){p.append(el('h3',null,'Verdict history'));a.history.forEach(h=>p.append(el('div','hi',h.at+'  '+(h.old||'-')+' → '+h.new+(h.why?'  ('+h.why+')':'')+'  by '+h.by)));}
   p.append(el('h3',null,'Evidence ('+a.evidence.length+')'));
   if(!a.evidence.length)p.append(el('div','muted','none logged yet'));
@@ -805,7 +782,7 @@ function detail(a){
     if(c.dead&&c.reason)d.append(el('div','creason','⚠ '+c.reason+(c.successor?' → '+c.successor:'')));p.append(d);});}
 const lg=document.getElementById('legend');Object.keys(V).forEach(k=>{const s=el('span');const d=el('i','dot');d.style.background=V[k];s.append(d,document.createTextNode(k));lg.append(s);});
 document.getElementById('gen').textContent='· '+DATA.aims.length+' aims · generated '+DATA.generated;
-if(DATA.npending){const b=document.getElementById('pbanner');b.style.display='block';b.textContent=DATA.npending+' pending tree edit(s) awaiting Zac — the ● nodes.';}
+if(DATA.npending){const b=document.getElementById('pbanner');b.style.display='block';b.textContent=DATA.npending+' pending tree edit(s) awaiting the PI — the ● nodes.';}
 build('',document.getElementById('tree'));
 </script></body></html>"""
 

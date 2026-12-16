@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 202" width="936" height="202" role="img" aria-labelledby="title desc">
+  <title id="title">PI-simulator architecture</title>
+  <desc id="desc">Codex and Claude Code call the lab CLI. The CLI and the terminal and browser portals read and write the same SQLite databases and files in the user's private lab directory.</desc>
+  <rect x="1" y="1" width="934" height="200" rx="20" fill="#f4f8f6" stroke="#ceded9" stroke-width="2"/>
+  <rect x="320" y="17" width="296" height="168" rx="15" fill="#164e43"/>
+  <g fill="none" stroke="#598779" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M235 101h66m-8-8 8 8-8 8m-50-16-8 8 8 8"/>
+    <path d="M635 101h66m-8-8 8 8-8 8m-50-16-8 8 8 8"/>
+  </g>
+  <!-- CLI, shared directory and portal icons -->
+  <g fill="none" stroke="#14674f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="103" y="41" width="56" height="43" rx="7" fill="#e0f0e9"/>
+    <path d="m116 55 8 7-8 7m15 1h12"/>
+    <g stroke="#b2e8d3">
+      <path d="M439 77V49q0-6 6-6h13l7 7h26q6 0 6 6v21q0 6-6 6h-46q-6 0-6-6Z" fill="#236557"/>
+      <path d="M439 58h58"/>
+    </g>
+    <rect x="777" y="41" width="56" height="43" rx="7" fill="#e0f0e9"/>
+    <path d="M777 53h56m-40 0v31m9-21h20m-20 10h12"/>
+    <circle cx="785" cy="47" r="1.6" fill="#14674f" stroke="none"/>
+  </g>
+  <g text-anchor="middle" font-family="Arial, Helvetica, sans-serif">
+    <g font-size="25" font-weight="bold" fill="#173c43">
+      <text x="131" y="121">lab CLI</text>
+      <text x="468" y="121" fill="#fff" font-family="monospace">~/lab</text>
+      <text x="805" y="121">Local portals</text>
+    </g>
+    <g font-size="18" fill="#3e605d">
+      <text x="131" y="152">Codex · Claude Code</text>
+      <text x="468" y="152" fill="#d9f4e9">SQLite databases and files</text>
+      <text x="805" y="152">Terminal · Browser</text>
+    </g>
+  </g>
+</svg>

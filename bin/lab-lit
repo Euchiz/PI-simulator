@@ -12,7 +12,7 @@ the files live under $LAB_LIT_DIR, one directory per paper:
 The point is that "I know this paper" means the paper is HERE: an agent that thinks of a reference
 checks `lab lit find`, reads the card, and confirms a detail with `lab lit grep` against the text,
 instead of reciting it from memory. A paper we do not hold is registered as WANTED (metadata and
-abstract only) so Zac can drop the PDF in — the gap is visible rather than papered over.
+abstract only) so the PI can drop the PDF in — the gap is visible rather than papered over.
 
 Same NFS-safe design as `lab data` / `lab tool`: writes take an flock mutex and use a rollback
 journal (NOT WAL); reads are live + FTS5. Paths of managed files are stored RELATIVE to
@@ -20,6 +20,8 @@ $LAB_LIT_DIR, so the whole store can move with one `mv` and one lab.env line.
 """
 import sqlite3, sys, os, re, json, fcntl, argparse, datetime, shutil, subprocess, unicodedata, html
 import urllib.request, urllib.parse, urllib.error, textwrap, time
+
+from lab_identity import resolve_self
 
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -52,18 +54,6 @@ def note(msg): print(f"note: {msg}", file=sys.stderr)
 def lp(rel):                      # stored path -> absolute (managed files are relative to LIT)
     if not rel: return ""
     return rel if os.path.isabs(rel) else os.path.join(LIT, rel)
-
-def resolve_self():
-    jd  = os.environ.get("CLAUDE_JOB_DIR","")
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID","")
-    cands = [os.path.join(jd,"state.json") if jd else "",
-             os.path.join(os.path.dirname(jd),"state.json") if jd else "",
-             os.path.join(HOME,".claude","jobs",sid.split("-")[0],"state.json") if sid else ""]
-    for c in cands:
-        if c and os.path.isfile(c):
-            try: return pkey(json.load(open(c)).get("name",""))
-            except Exception: pass
-    return pkey(os.environ.get("LAB_FROM",""))
 
 # ---------- storage ----------
 def connect():
@@ -124,7 +114,7 @@ def need(con, ident):
     if not r: die(f"no paper '{ident}' — search with `lab lit find {ident}`", 3)
     return r
 
-# ---------- search keys: "PORE-cupine", "porecupine" and "pore cupine" must all hit ----------
+# ---------- search keys: "Sample-Map", "samplemap" and "sample map" must all hit ----------
 def squash(s): return re.sub(r"[^a-z0-9]", "", ascii_fold(s).lower())
 def make_keys(aliases, title):
     out = set()
@@ -166,7 +156,7 @@ def crossref(doi):
     authors = []
     for a in m.get("author", []):
         fam, given = a.get("family") or "", a.get("given") or ""
-        # some records put a suffix in the family slot ("Timothy Truong" + "Jr"): take the real surname
+        # some records put a suffix in the family slot: take the real surname
         if fam.rstrip(".").lower() in ("jr", "sr", "ii", "iii", "iv") and len(given.split()) > 1:
             fam, given = given.split()[-1], " ".join(given.split()[:-1])
         if fam: authors.append(f"{fam} {initials(given)}".strip())
@@ -262,10 +252,8 @@ def title_match(title, text):
     return len(t & tokens(text)) / len(t) if len(t) >= 3 else 0.0
 
 def same_paper(title, doi, authors, head):
-    """Is this text (a PDF's first pages) THIS paper? Word overlap alone cannot say: papers in one
-    field share their vocabulary — Nano-DMS-MaP's first pages contain every word of PORE-cupine's
-    title. Accept only on identifying evidence: the DOI printed on it, the title as one continuous
-    phrase, or the title's words together with the first author's surname."""
+    """Check a PDF's first pages for the DOI, a continuous title phrase, or the title words
+    together with the first author's surname."""
     h = INVISIBLE.sub("", unicodedata.normalize("NFKC", head or ""))
     if doi and norm_doi(doi) in re.sub(r"\s+", "", h.lower()):
         return True, "its DOI is printed on it"
@@ -287,7 +275,7 @@ def doi_candidates(text):
         while c and c not in out:
             out.append(c)
             if "/" not in c.split("/", 1)[1]: break
-            c = c.rsplit("/", 1)[0]          # 10.1093/x/qzag052/8721573 -> 10.1093/x/qzag052
+            c = c.rsplit("/", 1)[0]          # remove a trailing article number
     return out[:10]
 
 def identify_pdf(path, text_head):
@@ -473,7 +461,7 @@ def fts(con, q, mode="all"):
     joiner = " AND " if mode == "all" else " OR "
     expr = joiner.join('"%s"' % t for t in dict.fromkeys(words)) if words else ""
     if sq and len(sq) >= 4 and (len(words) > 1 or not words):
-        expr = f'({expr}) OR "{sq}"' if expr else f'"{sq}"'    # "porecupine" also finds "PORE-cupine"
+        expr = f'({expr}) OR "{sq}"' if expr else f'"{sq}"'    # "samplemap" also finds "Sample-Map"
     try:
         return con.execute("SELECT p.* FROM papers_fts f JOIN papers p ON p.rowid=f.rowid "
                            "WHERE papers_fts MATCH ? ORDER BY rank", (expr,)).fetchall()
@@ -744,7 +732,7 @@ def cmd_add(a):
         print(f"  next: write its card from the text → {lp(row['card'])}")
     else:
         print(f"  WANTED — no open-access copy reachable from here. It is registered with its abstract; "
-              f"Zac (or anyone with access) attaches the PDF with: lab lit attach {pid} <pdf>")
+              f"the PI (or anyone with access) attaches the PDF with: lab lit attach {pid} <pdf>")
     if meta.get("published_as"):
         print(f"  note: this is a PREPRINT; the published version is {', '.join(meta['published_as'])}")
 
@@ -903,7 +891,7 @@ def build_parser():
     s.set_defaults(fn=cmd_list)
     s = sub.add_parser("add", help="register a paper from a DOI/PMID/arXiv id and/or a PDF",
                        epilog="With only a DOI, the full text is fetched when open access; otherwise the paper is "
-                              "registered as WANTED (abstract only) for Zac to attach. With only --pdf, the paper is "
+                              "registered as WANTED (abstract only) for the PI to attach. With only --pdf, the paper is "
                               "identified from its own text and the match is checked against its title.")
     s.add_argument("ref", nargs="?", help="DOI, PMID, or arXiv id")
     s.add_argument("--pdf"); s.add_argument("--supp", action="append", help="a supplement file (repeatable)")

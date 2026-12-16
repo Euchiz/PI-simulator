@@ -4,7 +4,7 @@
 # `set -euo pipefail` before sourcing this. One home for the identity/path plumbing
 # so each family module (messaging, meetings, …) can be its own file.
 
-LAB_HOME="${LAB_HOME:-$HOME/lab}"
+export LAB_HOME="${LAB_HOME:-$HOME/lab}"
 # Site config: per-install overrides (paths, model, node bin). Never committed —
 # the repo ships generic defaults; your deployment sets reality here.
 # A syntax error here must not brick every command, so validate before sourcing.
@@ -17,13 +17,8 @@ REG="$LAB_HOME/registry.md"
 BOARD="$LAB_HOME/BOARD.md"
 INBOX="$LAB_HOME/inbox"
 ARCH="$LAB_HOME/archive"
-# Who plays the lab-manager role. It is just a session key, so the role can be named
-# anything — set LAB_MANAGER in lab.env if your manager session is not "lab-manager",
-# otherwise the scheduled jobs would write to a mailbox nobody reads.
-LAB_MANAGER="${LAB_MANAGER:-lab-manager}"
-# Who plays the technician role: node + computation health, owns the daily health check.
-# Optional — leave empty until you set one up. When empty, the daily check's alerts fall
-# back to the manager. Set LAB_TECHNICIAN in lab.env to your technician session's key.
+# Optional roles have no implicit recipients.
+LAB_MANAGER="${LAB_MANAGER:-}"
 LAB_TECHNICIAN="${LAB_TECHNICIAN:-}"
 MEET="$LAB_HOME/meeting"
 ACTIVE="$MEET/.active"
@@ -37,14 +32,9 @@ pkey()  { echo "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^
 slug()  { pkey "$1"; }
 die()   { echo "lab: $*" >&2; exit 1; }
 
-# Resolve THIS background session's own name from the harness, canonicalized.
+# Resolve this caller through the same identity logic used by the research commands.
 resolve_self() {
-  local sid="${CLAUDE_CODE_SESSION_ID:-}" jd="${CLAUDE_JOB_DIR:-}" st=""
-  for cand in "$jd/state.json" "$(dirname "${jd:-/x}")/state.json" "$HOME/.claude/jobs/${sid%%-*}/state.json"; do
-    [ -f "$cand" ] && { st="$cand"; break; }
-  done
-  [ -n "$st" ] || return 1
-  python3 -c "import json;print(json.load(open('$st')).get('name',''))" 2>/dev/null
+  python3 "$SELF/lab-roster" self "$@"
 }
 
 # This session's STABLE job id (survives rename + restart/resume). Basename of CLAUDE_JOB_DIR.
@@ -57,7 +47,9 @@ session_jobid() {
 # migrate its inbox old->new and rename its registry key. Keyed on the stable job id.
 reconcile_self() {
   local jid cur roster="$LAB_HOME/.roster.tsv"
-  jid="$(session_jobid)"; cur="$(pkey "$(resolve_self || true)")"
+  jid="$(session_jobid)"
+  [ -n "$jid" ] || return 0
+  cur="$(pkey "$(resolve_self --claude || true)")"
   [ -n "$jid" ] && [ -n "$cur" ] || return 0
   # SERIALIZE the roster read-modify-write. A `lab read` and a `lab watch` tick both call this and
   # raced on a FIXED .roster.tsv.tmp: one mv won, the other died 'cannot stat .tmp' (killing the read),
@@ -66,13 +58,17 @@ reconcile_self() {
   ( flock 9 || exit 0
     local old; [ -f "$roster" ] && old="$(awk -F'\t' -v j="$jid" '$1==j{print $2; exit}' "$roster")" || old=""
     if [ -n "${old:-}" ] && [ "$old" != "$cur" ]; then
-      if [ -d "$INBOX/$old" ]; then
-        mkdir -p "$INBOX/$cur/.read"
-        find "$INBOX/$old" -maxdepth 1 -name '*.md' -exec mv -n {} "$INBOX/$cur/" \; 2>/dev/null || true
-        find "$INBOX/$old/.read" -maxdepth 1 -name '*.md' -exec mv -n {} "$INBOX/$cur/.read/" \; 2>/dev/null || true
+      if python3 "$SELF/lab-roster" codex-bound "$old" || python3 "$SELF/lab-roster" codex-bound "$cur"; then
+        echo "lab: kept existing mail in place because '$old' or '$cur' is bound to Codex." >&2
+      else
+        if [ -d "$INBOX/$old" ]; then
+          mkdir -p "$INBOX/$cur/.read"
+          find "$INBOX/$old" -maxdepth 1 -name '*.md' -exec mv -n {} "$INBOX/$cur/" \; 2>/dev/null || true
+          find "$INBOX/$old/.read" -maxdepth 1 -name '*.md' -exec mv -n {} "$INBOX/$cur/.read/" \; 2>/dev/null || true
+        fi
+        sed -i "s/^- \*\*$old\*\*/- **$cur**/" "$REG" 2>/dev/null || true
+        echo "lab: session renamed '$old' -> '$cur' (job $jid); inbox + registry key migrated." >&2
       fi
-      sed -i "s/^- \*\*$old\*\*/- **$cur**/" "$REG" 2>/dev/null || true
-      echo "lab: session renamed '$old' -> '$cur' (job $jid); inbox + registry key migrated." >&2
     fi
     touch "$roster"
     if awk -F'\t' -v j="$jid" -v c="$cur" -v t="$(ts)" 'BEGIN{OFS="\t"} $1!=j{print} END{print j,c,t}' \

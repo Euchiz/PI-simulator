@@ -17,7 +17,7 @@
 CODEX_BIN="${LAB_CODEX_BIN:-codex}"
 [ -x "$CODEX_BIN" ] || CODEX_BIN="$(command -v codex 2>/dev/null || true)"
 CODEX_MODEL="${LAB_CODEX_MODEL:-}"
-CODEX_REASONING="${LAB_CODEX_REASONING:-xhigh}"
+CODEX_REASONING="${LAB_CODEX_REASONING:-}"
 CODEX_SANDBOX="${LAB_CODEX_SANDBOX:-read-only}"
 export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 
