@@ -6,9 +6,9 @@ Open a terminal **inside the virtual desktop on the node running the browser**. 
 lab portal --browser
 ```
 
-Click **Open** in the desktop dialog within 30 seconds. Your new tab signs in automatically. Keep the first terminal open. The printed portal URL alone opens a sign-in page.
+Click **Open** in the desktop dialog within 30 seconds. Your new tab signs in automatically. The server runs in the background on the same node. Once the prompt returns, you can reuse or close the terminal. The printed portal URL alone opens a sign-in page.
 
-If the browser cannot open the temporary file or your desktop blocks the automatic sign-in, run `lab portal --serve` in a second terminal on the same node. Open the address it prints and enter the private, single-use code within 90 seconds.
+If the browser cannot open the temporary file or your desktop blocks automatic sign-in, run `lab portal --serve` on the same node. Open the address it prints and enter the private, single-use code within 90 seconds. This command also returns the shell prompt.
 
 Use **Refresh** to read the latest records. Overview, Queue, Calendar and Decisions also refresh every 20 seconds while visible. With the Slurm profile the server shares queue observations between tabs and requests only your local queue. The generic profile skips the scheduler. The browser uses the same lab data, card directories and local supply transactions as the [terminal dashboard](terminal.md).
 
@@ -21,9 +21,12 @@ Use **Refresh** to read the latest records. Overview, Queue, Calendar and Decisi
 | `lab portal supply --orders --browser` | Open directly to the order sheet. Other views use the same names as the terminal. |
 | `lab portal --serve` | Start or reuse the server and print the URL and a fresh code in an interactive terminal. Open the URL manually. |
 | `lab portal status` | Check local storage and whether a server is running for this lab on this node. |
-| `lab portal stop` | Stop this lab's server for **all** its local tabs on this node. Ctrl-C in the first terminal also stops it. |
+| `lab portal stop` | Stop this lab's server for **all** its local tabs on this node. |
+| `lab portal --browser --foreground` | Keep a new server attached to this terminal. Ctrl-C stops it. This option also works with `--serve`. |
 
-Both browser modes require a terminal for input and output. The site works with a recent browser and the Python standard library. The server listens on a random port on `127.0.0.1` only. Open the exact address printed in the terminal. A laptop's loopback address points to that laptop. If connecting over SSH, the terminal dashboard works directly. An approved SSH local forward can use the same port at both ends with the SSH connection terminating on the portal node. Keep both endpoints on loopback.
+Launch either browser mode directly from an interactive terminal. The launcher handles confirmation and sign-in before returning control, so omit shell backgrounding (`&`). The server stays within your current node and allocation. Ending the desktop session or allocation can stop it. No new scheduler job is submitted.
+
+The site works with a recent browser and the Python standard library. The server listens on a random port on `127.0.0.1` only. Open the exact address printed in the terminal. A laptop's loopback address points to that laptop. If connecting over SSH, the terminal dashboard works directly. An approved SSH local forward can use the same port at both ends with the SSH connection terminating on the portal node. Keep both endpoints on loopback and leave the forwarding connection open.
 
 ## Desktop presence
 
@@ -33,7 +36,7 @@ A virtual desktop can keep running after the viewer disconnects. An available di
 
 ## Multiple tabs and saving
 
-- One foreground process serves one account, lab directory and node. Run `lab portal --browser` in another terminal to confirm and open another signed-in tab, or `lab portal --serve` for a new manual code. It reuses a running server and returns immediately. Other nodes or accounts have separate servers. The server uses its first terminal's environment.
+- One process serves one account, lab directory and node. Run `lab portal --browser` again to confirm and open another signed-in tab, or `lab portal --serve` for a new manual code. Repeated launches reuse the running server and return immediately. The first launch determines the server environment, desktop checks and foreground or background mode. Other nodes or accounts have separate servers.
 - Each tab keeps its own access token in memory. Reloading signs out that tab. Hidden tabs cover their content and recheck access on return. Idle tabs lock after ten minutes. Polling does not extend access. The server exits when no valid tabs or pending sign-ins remain. If it has stopped, rerun the launch command.
 - Save stock, plans, orders and receipts explicitly. Receiving adds one lot. A retry after an uncertain response uses the same operation ID. Stale inventory changes require review. Other tabs in the same browser can receive a change signal. Use **Refresh** for changes made through the CLI or another browser. Save drafts before refreshing, locking or leaving.
 - **Tasks** can create, take, release and finish tasks without sending mail. **Clear** on Overview or Decisions dismisses the selected local reminder immediately.

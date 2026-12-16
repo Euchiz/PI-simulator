@@ -1,4 +1,4 @@
-"""Foreground, per-node loopback portal. Only the private Unix socket issues codes."""
+"""Per-node loopback portal with a private control socket and interactive launcher."""
 import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,7 +44,7 @@ class Sessions:
             return self._issue_locked(time.monotonic() + CODE_SECONDS)
 
     def desktop(self, path, host, route):
-        # The foreground server owns every file, even for short-lived repeat launches.
+        # The server owns every file, even for short-lived repeat launches.
         if route not in PAGES and route != "/supply?scope=orders":
             raise ValueError("Unknown browser view.")
         ticket = secrets.token_urlsafe(32)
@@ -321,17 +321,16 @@ def clear_launches(path):
         file.unlink(missing_ok=True)
 
 
-def serve(control, server, opener, route, path, initial):
+def serve(control, server, desktop, path, initial, ready):
     control.listen(8)
     control.settimeout(0.5)
     worker = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
     worker.start()
-    print("Keep this terminal open. Ctrl-C stops all tabs. Each tab locks after 10 idle minutes.")
     check_at = time.monotonic() + 10
     try:
-        present(prepare(server, path, initial), route, opener)
+        ready(prepare(server, path, initial))
         while server.sessions.active():
-            if opener and time.monotonic() >= check_at:
+            if desktop and time.monotonic() >= check_at:
                 if lab_desktop.inactive():
                     print("Desktop locked or inactive. Stopping the portal.")
                     break
@@ -365,7 +364,49 @@ def serve(control, server, opener, route, path, initial):
         worker.join()
 
 
-def launch(home, browser, view, orders, task_edit):
+def background(start, present_first, lock):
+    """Fork the single-threaded Linux launcher before creating any server threads."""
+    parent, child = socket.socketpair()
+    with parent, child:
+        if os.fork() == 0:
+            # Keep the inherited flock until the server finishes all accepted writes.
+            # Only the launcher may print a code or ask the desktop to open a file.
+            status_code = 1
+            try:
+                parent.close()
+                os.setsid()
+                with open(os.devnull, "r+b", buffering=0) as null:
+                    for fd in (0, 1, 2):
+                        os.dup2(null.fileno(), fd)
+                keep = sorted((child.fileno(), lock.fileno()))
+                for lo, hi in zip([2, *keep], [*keep, os.sysconf("SC_OPEN_MAX")]):
+                    os.closerange(lo+1, hi)
+
+                def ready(result):
+                    child.settimeout(10)
+                    child.sendall(json.dumps(result).encode() + b"\n")
+                    if child.recv(1) != b"+":
+                        raise OSError("Portal launch cancelled.")
+                    child.close()
+
+                start(ready)
+                status_code = 0
+            finally:
+                os._exit(status_code)
+
+        child.close()
+        parent.settimeout(10)
+        with parent.makefile("rb") as stream:
+            response = stream.readline(4096)
+        if not response:
+            raise ValueError("Portal could not start. Retry with --foreground for details.")
+        present_first(json.loads(response))
+        parent.sendall(b"+")
+    print("Portal running in the background. Tabs lock after 10 idle minutes.")
+    print("Use the same launcher with 'portal status' to check or 'portal stop' to close all tabs.")
+
+
+def launch(home, browser, view, orders, task_edit, *, foreground=False):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ValueError("Use an interactive terminal. No browser opened or code printed.")
     opener = lab_desktop.confirm() if browser else None
@@ -388,12 +429,23 @@ def launch(home, browser, view, orders, task_edit):
                     return
                 time.sleep(0.05)
             raise ValueError("Local portal starting or stopping. Please retry.")
-        clear_launches(path)
-        with PortalServer(Dashboard(home, task_edit)) as server, socket.socket(socket.AF_UNIX) as control:
-            path.unlink(missing_ok=True)  # Stale socket after an unclean exit, under the lifetime lock.
-            control.bind(str(path))
-            try:
-                serve(control, server, opener, route, path, command)
-            finally:
-                path.unlink(missing_ok=True)
-                clear_launches(path)
+
+        def start(ready):
+            clear_launches(path)
+            with PortalServer(Dashboard(home, task_edit)) as server, socket.socket(socket.AF_UNIX) as control:
+                path.unlink(missing_ok=True)  # Stale socket under the lifetime lock.
+                control.bind(str(path))
+                try:
+                    serve(control, server, browser, path, command, ready)
+                finally:
+                    path.unlink(missing_ok=True)
+                    clear_launches(path)
+
+        def present_first(result):
+            present(result, route, opener)
+
+        if foreground:
+            print("Keep this terminal open. Ctrl-C stops all tabs. Each tab locks after 10 idle minutes.")
+            start(present_first)
+        else:
+            background(start, present_first, lock)

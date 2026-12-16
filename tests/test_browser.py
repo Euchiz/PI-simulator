@@ -7,6 +7,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import signal
 import socket
 import subprocess
 import sys
@@ -98,6 +99,7 @@ class Browser(unittest.TestCase):
     def cleanup(self):
         if self.path.exists():
             self.lab("portal", "stop")
+            self.wait_stopped()
         lab_browser.clear_launches(self.path)
         for f in (self.path, self.path.with_suffix(".lock")):
             f.unlink(missing_ok=True)
@@ -105,6 +107,12 @@ class Browser(unittest.TestCase):
 
     def lab(self,*args):
         return subprocess.check_output([BIN/"lab",*args],env=self.env,text=True,timeout=15)
+
+    def wait_stopped(self, timeout=5):
+        end = time.monotonic()+timeout
+        while self.path.exists() and time.monotonic()<end:
+            time.sleep(.02)
+        self.assertFalse(self.path.exists())
 
     def start(self, *args, first=True):
         browser = "--browser" in args
@@ -115,10 +123,13 @@ class Browser(unittest.TestCase):
         proc = subprocess.Popen([BIN/"lab","portal",*args],stdin=slave,stdout=slave,stderr=slave,env=self.env)
         os.close(slave)
         def close():
+            nonlocal master
             if proc.poll() is None:
                 proc.terminate()
                 proc.wait(5)
-            os.close(master)
+            if master is not None:
+                os.close(master)
+                master = None
         self.addCleanup(close)
         buf = bytearray()
         end = time.monotonic()+10
@@ -132,10 +143,15 @@ class Browser(unittest.TestCase):
             if match:
                 host,route = [x.decode() for x in match.groups()[:2]]
                 if first:
-                    self.host, self.server = host, proc
+                    self.host = host
                 else:
                     self.assertEqual(host,self.host)
+                if first and "--foreground" in args:
+                    self.assertIsNone(proc.poll())
+                    self.server = proc
+                else:
                     self.assertEqual(proc.wait(5),0)
+                    close()  # Close the launching terminal before using any ticket or code.
                 if not browser:
                     return match[3].decode()
                 for _ in range(100):
@@ -226,14 +242,14 @@ class Browser(unittest.TestCase):
         self.request("/api/session",c)
         unused = self.start("--browser",first=False)
         self.assertIn("Stopped",self.lab("portal","stop"))
-        self.assertEqual(self.server.wait(5),0)
+        self.wait_stopped()
         self.assertIn("stopped",self.lab("portal","status"))
         self.assertFalse(unused.exists())
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1",int(self.host.split(":")[1])),timeout=1)
 
     def test_unclean_exit_and_lab_isolation(self):
-        token = self.login(self.start("--serve"))
+        token = self.login(self.start("--serve","--foreground"))
         self.env["DISPLAY"]=":33"
         file = self.start("--browser",first=False)
         other = self.home/"other"
@@ -247,7 +263,49 @@ class Browser(unittest.TestCase):
         self.request("/api/session",token,status=401)
         self.request("/api/session",self.login(code))
         self.lab("portal","stop")
-        self.assertEqual(self.server.wait(5),0)
+        self.wait_stopped()
+
+    def test_foreground_requires_a_browser_mode(self):
+        for args in [(), ("--plain",), ("status",), ("stop",)]:
+            result = subprocess.run([BIN/"lab","portal",*args,"--foreground"],
+                                    env=self.env,capture_output=True)
+            self.assertIn(b"--foreground requires",result.stderr)
+
+    def test_cancelled_or_failed_desktop_open_leaves_no_server(self):
+        self.env["DISPLAY"]=":33"
+        for confirmation in (1,0):
+            (self.home/"zenity").write_text(f"#!/bin/sh\nexit {confirmation}\n")
+            (self.home/"xdg-open").write_text("#!/missing/browser-launcher\n")
+            master,slave = pty.openpty()
+            try:
+                result = subprocess.run([BIN/"lab","portal","--browser"],env=self.env,
+                                        stdin=slave,stdout=slave,stderr=slave,timeout=5)
+                self.assertNotEqual(result.returncode,0)
+            finally:
+                os.close(master)
+                os.close(slave)
+            self.wait_stopped()
+            self.assertFalse(list(self.path.parent.glob(self.path.stem+"-open-*.html")))
+            self.assertEqual(self.path.with_suffix(".lock").exists(),confirmation==0)
+
+    def test_background_desktop_stops_on_lock(self):
+        self.env.update(DISPLAY=":33",XDG_SESSION_ID="test")
+        loginctl = self.home/"loginctl"
+        loginctl.write_text('#!/bin/sh\nif test -f "$HOME/locked"; then echo LockedHint=yes; else echo Active=yes; fi\n')
+        loginctl.chmod(0o700)
+        token = self.redeem(self.start("--browser"), "/")
+        self.request("/api/session",token)
+        (self.home/"locked").touch()
+        self.wait_stopped(timeout=15)
+        self.assertIn("stopped",self.lab("portal","status"))
+
+    def test_foreground_server_stops_with_interrupt(self):
+        self.env["DISPLAY"]=":33"
+        file = self.start("--browser","--foreground")
+        self.request("/api/session",self.redeem(file, "/"))
+        self.server.send_signal(signal.SIGINT)
+        self.assertEqual(self.server.wait(5),130)
+        self.wait_stopped()
 
     def test_api_and_access(self):
         self.lab("decision","Synthetic reminder")
@@ -300,8 +358,7 @@ class Browser(unittest.TestCase):
         self.assertEqual(len(self.request("/api/supply/history/"+item["id"],a)),4)
         self.request("/api/logout",a,{})
         self.request("/api/logout",b,{})
-        self.assertEqual(self.server.wait(5),0)
-        self.assertFalse(self.path.exists())
+        self.wait_stopped()
 
 
 if __name__ == "__main__":

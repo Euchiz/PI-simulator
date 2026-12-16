@@ -373,6 +373,7 @@ def build_parser():
     mode.add_argument("--browser",action="store_true",help="confirm on this desktop and open a signed-in local tab")
     mode.add_argument("--serve",action="store_true",help="show a local URL and one-time code without opening a browser")
     mode.add_argument("--plain",action="store_true",help="print a single local report")
+    parser.add_argument("--foreground",action="store_true",help="keep a new browser server attached to this terminal")
     parser.add_argument("--orders",action="store_true",help="open the order sheet in Supply Rack")
     return parser
 
@@ -385,6 +386,8 @@ def main():
         return
     parser = build_parser()
     a = parser.parse_args()
+    if a.foreground and not (a.browser or a.serve):
+        parser.error("--foreground requires --browser or --serve")
     if a.orders and a.view!="supply":
         parser.error("--orders requires the supply view")
     if a.view in ("status","stop") and (a.plain or a.browser or a.serve):
@@ -399,7 +402,7 @@ def main():
             revision = db.execute("SELECT coalesce(max(revision),0) FROM inventory_event").fetchone()[0]
         lab_decision.pending(LAB)
         if a.browser or a.serve:
-            return lab_browser.launch(LAB,a.browser,a.view,a.orders,task_edit)
+            return lab_browser.launch(LAB,a.browser,a.view,a.orders,task_edit,foreground=a.foreground)
         print(f"Terminal portal ready · local stock revision {revision} · web sync disabled")
         print(lab_browser.status(LAB))
     elif a.plain:

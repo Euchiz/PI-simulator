@@ -48,6 +48,7 @@ and run the relevant lab commands as you work. For examples and flags, see the
 
 Use `lab node enter` with a [running Slurm host](docs/compute-node-mode.md). Skip this step on a workstation.
 Open `lab portal` in a terminal or `lab portal --browser` inside a [virtual desktop](docs/browser.md).
+After you confirm **Open**, the browser server runs in the background and the shell prompt returns.
 For direct remote chat, enable Remote Control separately for each session and keep it running on the host.
 
 ## Key features

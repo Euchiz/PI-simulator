@@ -114,8 +114,9 @@ Changes save locally. No command places an order with a vendor. For retries, sup
 ### portal
 
 - `lab portal` opens the terminal dashboard. Press R to refresh and Q to quit.
-- `lab portal --browser` asks for confirmation on a local desktop. Keep the launching terminal open.
+- `lab portal --browser` asks for confirmation on a local desktop and opens a signed-in tab.
 - `lab portal --serve` prints a private one-time code in an interactive terminal.
+- Both return the shell prompt. Add `--foreground` to either command to keep a new server attached to the terminal.
 - `lab portal status` checks availability. `lab portal stop` closes this node’s local server for all tabs.
 - `lab portal jobs --plain` reports queue status. `lab portal supply --orders --plain` reports open purchases.
 
