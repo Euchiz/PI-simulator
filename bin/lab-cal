@@ -241,7 +241,7 @@ def cmd_tick(a):
         print(f"lab cal: [{tag}] #{r['id']} {r['title'][:60]} on {r['on_date']} {where}")
     return 0
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(prog="lab cal", description="dated entries the lab must not walk past")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("add", help="add a dated entry")
@@ -261,6 +261,11 @@ def main():
     p = sub.add_parser("tick", help="fire tiers crossed today (silent otherwise); for the daily job")
     p.add_argument("--dry-run", action="store_true"); p.add_argument("--today", help="pretend it is this date")
     p.set_defaults(fn=cmd_tick)
+    return ap
+
+
+def main():
+    ap = build_parser()
     a = ap.parse_args()
     if not getattr(a, "fn", None): ap.print_help(); return 2
     return a.fn(a)

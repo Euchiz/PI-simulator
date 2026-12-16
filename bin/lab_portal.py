@@ -336,12 +336,7 @@ class Dashboard:
                 self.message = str(error)
 
 
-def main():
-    os.umask(0o077)
-    if sys.argv[1:]==["--initialize"]:
-        lab_store.initialize(LAB)
-        lab_decision.initialize(LAB)
-        return
+def build_parser():
     parser = argparse.ArgumentParser(prog="lab portal",description=__doc__)
     parser.add_argument("view",choices=(*VIEWS,"status","stop"),nargs="?",default="overview")
     mode = parser.add_mutually_exclusive_group()
@@ -349,6 +344,16 @@ def main():
     mode.add_argument("--serve",action="store_true",help="show a local URL and one-time code without opening a browser")
     mode.add_argument("--plain",action="store_true",help="print a single local report")
     parser.add_argument("--orders",action="store_true",help="open the order sheet in Supply Rack")
+    return parser
+
+
+def main():
+    os.umask(0o077)
+    if sys.argv[1:]==["--initialize"]:
+        lab_store.initialize(LAB)
+        lab_decision.initialize(LAB)
+        return
+    parser = build_parser()
     a = parser.parse_args()
     if a.orders and a.view!="supply":
         parser.error("--orders requires the supply view")

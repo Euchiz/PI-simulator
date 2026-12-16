@@ -990,8 +990,8 @@ def _card_gate(a):
     die("'no card, no holds': promoting a RESULT to `holds` needs --card <CARD.md> (passing `lab card check`)\n"
         "  or --no-card '<reason>' (recorded). Insights/lessons/decisions/facts are exempt; retraction never needs one.")
 
-def build_parser():
-    p = argparse.ArgumentParser(prog="lab claim", description="Lab Knowledge Map / claims ledger")
+def build_parser(prog="lab claim"):
+    p = argparse.ArgumentParser(prog=prog, description="Lab Knowledge Map / claims ledger")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     a = sub.add_parser("add"); a.set_defaults(fn=cmd_add)

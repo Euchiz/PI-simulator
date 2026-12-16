@@ -709,7 +709,7 @@ def cmd_depart(a):
     print(f"  To pull now, on the HOST node:   lab migrate move --id {mid} && lab migrate aftercheck --id {mid}")
     return rc
 
-def main():
+def build_parser():
     p = argparse.ArgumentParser(prog="lab migrate")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start", help="open a migration and run precheck")
@@ -755,6 +755,11 @@ def main():
     dp.set_defaults(fn=cmd_depart)
     f = sub.add_parser("force", help="force-close stragglers so the loop cannot block")
     f.add_argument("--id"); f.add_argument("--agent"); f.add_argument("--reason"); f.set_defaults(fn=cmd_force)
+    return p
+
+
+def main():
+    p = build_parser()
     a = p.parse_args()
     sys.exit(a.fn(a) or 0)
 

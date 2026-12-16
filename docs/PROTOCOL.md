@@ -11,7 +11,7 @@ Ask the PI in chat for a blocking decision. Also run `lab decision "one-line que
 
 Ask each agent to use [`lab-setup`](AGENT-SETUP.md#add-participants) in its own project session.
 Give each Codex thread a unique name and use the current job name for Claude Code.
-Once the agent confirms its name and roster entry, it can use `lab-use` to handle requests in plain language.
+Once the agent confirms its name and roster entry, it can use `lab-use` to handle requests in plain language. The [command guide](commands.md) groups operations by workflow.
 
 ## What each session does
 - **On resume** use `lab-setup` to check your identity and collect your mail if needed. For Codex startup guidance, see [mixed-lab setup](multi-cli.md).

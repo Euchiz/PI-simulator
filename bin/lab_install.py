@@ -546,8 +546,7 @@ def configure(home, runtime, project):
     print(f"Installed SessionStart briefing in {target}. Review runtime trust prompts.")
 
 
-def main():
-    home = Path(os.environ.get("LAB_HOME") or Path.home()/"lab").resolve()
+def build_parser():
     p = argparse.ArgumentParser(prog="lab")
     actions = p.add_subparsers(dest="cmd", required=True)
     i = actions.add_parser("install", help="install a private lab in this account")
@@ -564,6 +563,12 @@ def main():
     c = actions.add_parser("configure", help="enable the startup briefing for one project")
     c.add_argument("--hooks", required=True, choices=PARTICIPANTS)
     c.add_argument("--project", required=True, type=Path)
+    return p
+
+
+def main():
+    home = Path(os.environ.get("LAB_HOME") or Path.home()/"lab").resolve()
+    p = build_parser()
     a = p.parse_args()
     if a.cmd == "install":
         if a.runtime in RUNTIMES and a.runtime not in PARTICIPANTS:

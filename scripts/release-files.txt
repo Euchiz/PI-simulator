@@ -35,6 +35,7 @@ bin/lab_codex_queue.py
 bin/lab_dashboard.py
 bin/lab_decision.py
 bin/lab_desktop.py
+bin/lab_help.py
 bin/lab_identity.py
 bin/lab_install.py
 bin/lab_portal.py
@@ -49,6 +50,7 @@ docs/PROTOCOL.md
 docs/architecture.svg
 docs/browser.md
 docs/calendar.md
+docs/commands.md
 docs/compute-node-mode.md
 docs/daily-use.svg
 docs/dataset-registry.md
@@ -77,6 +79,7 @@ skills/lab-install/SKILL.md
 skills/lab-install/agents/openai.yaml
 skills/lab-setup/SKILL.md
 skills/lab-use/SKILL.md
+tests/test_agent_workflows.py
 tests/test_auto_install.py
 tests/test_browser.py
 tests/test_decision.py

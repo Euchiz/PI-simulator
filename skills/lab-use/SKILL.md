@@ -1,25 +1,44 @@
 ---
 name: lab-use
-description: Use the shared lab CLI when work involves checking bench supplies or managing orders and deliveries, finding tools, datasets or papers, reviewing aims or recording results, coordinating agents, mail, tasks, meetings or deadlines, requesting a blocking PI decision, submitting Slurm jobs, or checking lab status. Applies to steps you choose during a larger task. Use lab help to discover other lab operations.
+description: Use the shared lab CLI for agent coordination, inboxes, tasks, deadlines, meetings, decisions, literature, aims, results, tools, datasets, supplies, orders, Slurm jobs or lab status. Apply this to intermediate steps too, especially before acquiring resources and after producing results.
 ---
 
 # Lab use
 
-Ask the PI in chat for a blocking decision. Also run `lab decision "one-line question"` once for a blocking decision or requested reminder. Routine questions and updates stay in chat. The PI clears reminders in either local portal.
+Pick the relevant step. Run the commands in this session. Use `lab help` for the index,
+`lab help COMMAND` for examples and effects, and `lab help COMMAND ACTION` for flags.
 
-Stock, orders and reminders use local SQLite. The owner opens `lab portal` over SSH or in tmux, or `lab portal --browser` inside a virtual desktop. The owner clicks Open on the desktop to sign in automatically. Only manual access via `lab portal --serve` requires a private one-time code. Use `lab portal status` for a health check.
+## Orient
 
-Choose the row that matches the decision in front of you. Run `lab help` for the command index and its list of help topics.
+- Check `lab name` and `lab who` if identity matters. Use `lab-setup` to join or reconnect.
+- `lab inbox NAME` counts unread mail. `lab read` collects it. On a nudge use `lab read --notice` and continue quietly if already collected.
+- Check `lab task list --mine` for assignments and `lab task list --open` for available work.
+- For deadlines use `lab cal list --within 7`. Report dates and owners, separating overdue entries.
 
-| Lab question or action | Where to start |
-|---|---|
-| Do we have a reagent, where is it, or is stock low? | `lab supply find "<item>"`, then `lab supply show <id>` for lot locations and balances. Use `lab supply list --low` for low stock. Use `lab supply add`, `add-lot`, `use` and `restock` for confirmed changes. Select `--lot-id` for multiple lots. |
-| Planning purchases or recording deliveries? | Check `lab supply orders` and `lab supply find "<item>"` first. Use `lab supply plan --item ID --qty N` for reorders or `plan --name NAME --unit UNIT --qty N` for new items. Add `--vendor`, `--catalog` and `--note` as needed. Use `lab supply edit-order ORDER_ID` with changed fields. Only after the PI reports a purchase or delivery, use `lab supply ordered ORDER_ID` or `lab supply receive ORDER_ID --location PLACE` (full quantity). Writes commit locally. Check `lab supply receipt OPERATION_ID` before retrying. |
-| Do we already have a tool for this? | Before building or installing one, use `lab tool find "<purpose>"` for its path, invocation and environment. Register a new working tool with `lab tool add`. |
-| Should I acquire this dataset? | Check `lab data check <accession>` or `lab data find "<keywords>"` first. Use `lab data add` or `lab data update` to record what you acquired and where it lives. |
-| What did a paper actually report? | `lab lit find "<topic or title>"`, then `lab lit grep <id> '<pattern>'` to verify the passage. |
-| What do we know, and where does this result belong? | `lab claim find "<topic>"` checks current conclusions. `lab aim tree --compact` and `lab aim show <id>` locate the aim and evidence. See `lab help knowledge` for logging results, experiment cards and proposed aim changes. |
-| Who is working on this? Is there a message, task or deadline? | `lab who` lists agents. `lab inbox` counts unread messages and `lab read` opens them. Use `lab task`, `lab meeting list`, `lab cal list` or `lab board` for work, meetings, dates or announcements. For the next week, use `lab cal list --within 7` and check dates and owners. List overdue entries separately. |
-| Am I submitting a job or checking the lab node? | For each Slurm submission, including arrays and wrappers, pass `--comment="lab-agent:$(lab name)"` to `sbatch` so the portal can identify the submitting agent. Use `lab node status` to check the allocation. |
+## Investigate
 
-To join the lab or reconnect a session, use `lab-setup` in that session.
+- Check conclusions and their status with `lab claim find "topic"` and `lab claim show ID`.
+- Locate the relevant aim with `lab aim tree --compact` and `lab aim show ID`.
+- Before citing a paper, check `lab lit find "topic"` and `lab lit grep ID "pattern"` against the source.
+
+## Prepare
+
+- Before installing software use `lab tool find "purpose"`. Read `lab tool show ID` for the environment and limitations.
+- Before downloading use `lab data check ACCESSION`. Exit 1 with matches means inspect them. Exit 0 means no registry match.
+- Check `lab supply find "item"`, `lab supply show ID` and `lab supply orders` before planning. Use `lab help supply` for changes. Record purchases or full deliveries only after PI confirmation. Check receipts before retrying.
+
+## Execute
+
+- Check `lab node status` for a managed host or `lab portal jobs --plain` for the queue.
+- Verify `lab name` before submitting. Include `--comment="lab-agent:$(lab name)"` on every sbatch submission, including arrays and wrappers.
+- Use `lab doctor` for diagnostics. `lab health` can send reminders.
+
+## Record
+
+- Register working tools and acquired datasets with `lab tool add` or `lab data add`. Record verification only after checking.
+- Use `lab aim log` for results, `lab card check` for evidence and `lab aim propose` for tree changes. See `lab help knowledge`.
+
+## Communicate
+
+- Check `lab meeting list` and `lab board` for updates. Use `lab send` for a requested handoff.
+- For a blocking PI decision or requested reminder, run `lab decision "one-line question"` once and ask in chat. Routine updates and questions stay in chat. The PI clears reminders in the portal.

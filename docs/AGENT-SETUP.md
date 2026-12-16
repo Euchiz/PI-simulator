@@ -105,7 +105,9 @@ The `lab-setup` skill guides the whole process. The `lab setup` shell command re
 
 Once a session has joined, ask for work in plain language. For example, “What’s due in the next seven days, and who owns it?”
 An agent with automatic skill selection can consult [`lab-use`](../skills/lab-use/SKILL.md), run `lab cal list --within 7` and report the deadlines and owners for those dates.
-If it misses the skill, say “Use `lab-use` to check the lab calendar.” To make this guidance persistent, add the two introductory instructions from the [protocol](PROTOCOL.md) to the project’s `AGENTS.md` or `CLAUDE.md`.
+The [command guide](commands.md) also supplies the built-in help. Try `lab help cal` for examples and `lab help cal list` for flags.
+
+If the agent misses the skill, say “Use `lab-use` to check the lab calendar.” To make this guidance persistent, add the two introductory instructions from the [protocol](PROTOCOL.md) to the project’s `AGENTS.md` or `CLAUDE.md`.
 
 On a managed cluster, first [configure and start the host](compute-node-mode.md). On later visits, run `lab node enter` from the login node. Check the [terminal portal](terminal.md) or open the [browser portal](browser.md) from a desktop terminal. Resume the individual session in Codex or Claude Code. If you have already enabled Remote Control for that session, you can instead chat directly with it while it runs on the host. Both routes use the same lab identity.
 

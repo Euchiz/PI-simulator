@@ -42,13 +42,18 @@ def clear(home, key):
             raise ValueError("Reminder missing or already cleared.")
 
 
-def main():
+def build_parser():
     p = argparse.ArgumentParser(prog="lab decision",description=__doc__)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("question", nargs="?", help="One short question, up to 240 characters")
     group.add_argument("--list", action="store_true")
     group.add_argument("--clear", metavar="ID")
     p.add_argument("--json",action="store_true")
+    return p
+
+
+def main():
+    p = build_parser()
     args = p.parse_args()
     try:
         if args.list:

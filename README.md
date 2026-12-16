@@ -41,7 +41,8 @@ Resume the same session next time.
 ## Daily use
 
 Chat with any registered agent. Agents with automatic skill selection consult [`lab-use`](skills/lab-use/SKILL.md)
-and run the relevant lab commands as you work.
+and run the relevant lab commands as you work. For examples and flags, see the
+[command guide](docs/commands.md) or run `lab help`.
 
 ![From the terminal or a remote session, ask what is due in the next seven days. The agent checks the lab calendar and reports deadlines and owners.](docs/daily-use.svg)
 
