@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -15,7 +16,9 @@ import unittest
 
 BIN = Path(__file__).resolve().parents[1]/"bin"
 sys.path.insert(0,str(BIN))
-from lab_dashboard import clean, plot, tree
+from lab_dashboard import (DATA, ORDERS, STOCK, Page, Row, clean, display_width,
+                           fit, page, plot, table_line, tree)
+from lab_portal import wrap_detail
 
 
 class Terminal(unittest.TestCase):
@@ -115,3 +118,59 @@ class Terminal(unittest.TestCase):
         self.assertEqual(len(tree(records,{"1"})),1)
         self.assertNotIn("\x1b",clean("\x1b[2J"))
         self.assertEqual(len(plot([dict(partition="one",state="RUNNING"),dict(partition="two",state="PENDING")])),2)
+
+    def test_knowledge_titles_toggle_search_and_details(self):
+        db = sqlite3.connect(self.home/"knowledge.db")
+        self.addCleanup(db.close)
+        with db:
+            db.executemany("INSERT INTO aim(id,title,verdict) VALUES(?,?,?)",
+                           [("HiddenID","Parent","proposed"),("HiddenID.1","Child","open")])
+            db.execute("""INSERT INTO claim(id,aim,statement,kind,setting,created,updated)
+                          VALUES('HiddenClaim','HiddenID.1','Observation','result','desk','','')""")
+        p = page(self.home,"knowledge")
+        self.assertEqual([r.label for r in p.rows],["▾ Parent","    Child"])
+        self.assertEqual(p.rows[0].data["id"],"HiddenID")
+        screen = self.play("knowledge",b"q")
+        for token in (b"HiddenID",b"proposed",b"Observation"):
+            self.assertNotIn(token,screen)
+        self.assertIn(b"HiddenID",self.play("knowledge",b"\rqq"))
+        self.assertIn(b"Observation",self.play("knowledge",b"cq"))
+        self.assertIn(b"Observation",self.play("knowledge",b" /HiddenClaim\rq"))
+
+    def test_table_columns_at_compact_and_wide_sizes(self):
+        name = "試管e\u0301"*32 + "suffix"
+        self.assertEqual(display_width("試管e\u0301"),5)
+        self.assertEqual("".join(wrap_detail(name,13)),name)
+        for columns,cells in [(DATA,(name,"yes",name,"Ready")),
+                              (STOCK,(name,"Batch",name,"12 units")),
+                              (ORDERS,("ordered","2 packs",name,"Vendor"))]:
+            row = Row.tabular(cells,{})
+            p = Page(columns=columns,rows=[row])
+            for width in (44,60,72,76,98,160):
+                with self.subTest(view=columns[0][0],width=width):
+                    header,widths = p.layout(width)
+                    line = table_line(row.cells,widths)
+                    self.assertEqual(sum(widths)+6,width)
+                    self.assertLessEqual(display_width(line),width)
+                    self.assertIn("…",line)
+                    self.assertNotIn("…",header)
+                    for i in (1,3):
+                        start = sum(widths[:i])+2*i
+                        self.assertEqual(display_width(header.split(columns[i][0])[0]),start)
+                        self.assertEqual(display_width(line.split(cells[i])[0]),start)
+            self.assertIn(name,table_line(row.cells,p.layout()[1]))
+            self.assertIn(name,row.label)
+        self.assertEqual(fit("abc試",4),"abc…")
+
+    def test_terminal_long_item_and_selection_contrast(self):
+        name = "Very long item " * 5 + "UniqueSuffix"
+        self.lab("supply","add","--name",name,"--unit","pcs","--qty","14",
+                 "--lot","A1","--location","Shelf")
+        for width in (48,80,94,130):
+            screen = self.play("supply",b"q",width)
+            for token in ("…".encode(),b"A1",b"Shelf",b"14 pcs"):
+                self.assertIn(token,screen)
+            self.assertIn(b"7m",screen)  # terminal reverse video
+            self.assertNotIn(b"48;5;43m",screen)
+        self.assertIn(b"UniqueSuffix",self.play("supply",b"/UniqueSuffix\r\rqq"))
+        self.assertIn(name,self.lab("portal","supply","--plain"))

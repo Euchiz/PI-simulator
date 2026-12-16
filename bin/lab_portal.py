@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import lab_decision
 import lab_store
-from lab_dashboard import TITLES, VIEWS, clean, clip, page
+from lab_dashboard import TITLES, VIEWS, clean, clip, fit, page, table_line
 from lab_identity import LAB
 
 ENTER = ("\n","\r",curses.KEY_ENTER)
@@ -31,7 +31,8 @@ HELP = [
     "On the order sheet B marks ordered, V receives and X cancels.",
     "OTHER VIEWS", "D clears just the selected decision on Overview or Decisions.",
     "[ and ] change calendar month. A switches to all open dates.",
-    "Space folds or expands an aim. Enter opens the record and linked evidence.",
+    "Space folds an aim. C toggles claims. Search includes hidden claims.",
+    "Enter opens the full record and linked evidence.",
     "Tasks use N to add, T to take, X to release, F to finish and A for history.",
     "Task edits from the terminal save locally without sending messages.",
     "Q quits the dashboard. No portal service runs in the background."
@@ -106,6 +107,17 @@ class Cancel(Exception):
     pass
 
 
+def wrap_detail(value, width):
+    """Keep word wrapping, splitting again if wide glyphs exceed the viewport."""
+    for line in textwrap.wrap(clean(value), width=width) or [""]:
+        while True:
+            chunk = clip(line, width)
+            yield chunk
+            if len(chunk) == len(line):
+                break
+            line = line[len(chunk):]
+
+
 class Dashboard:
     def __init__(self, win, view):
         self.win = win
@@ -117,10 +129,11 @@ class Dashboard:
                 curses.start_color()
                 curses.use_default_colors()
                 rich = curses.COLORS >= 256
-                for n,(fg,bg) in enumerate(((42 if rich else 2,-1),(0,43 if rich else 2),
-                                            (215 if rich else 3,-1),(110 if rich else 6,-1)),1):
-                    curses.init_pair(n,fg,bg)
-                    self.colors[n] = curses.color_pair(n) | (curses.A_BOLD if n in (1,2) else 0)
+                # Keep selection in the terminal's own high-contrast reverse pair.
+                # Bold black on green can become gray on bright green in tmux.
+                for n,fg in ((1,42 if rich else 2),(3,215 if rich else 3),(4,110 if rich else 6)):
+                    curses.init_pair(n,fg,-1)
+                    self.colors[n] = curses.color_pair(n) | (curses.A_BOLD if n == 1 else 0)
             except curses.error:
                 pass
         self.collapsed = set()
@@ -135,8 +148,12 @@ class Dashboard:
         self.refresh()
 
     def refresh(self):
+        searching_tree = self.view=="knowledge" and bool(self.query)
         self.screen = page(LAB,self.view,section=self.section,month=self.month,
-                           collapsed=self.collapsed,all_rows=self.all)
+                           collapsed=() if searching_tree else self.collapsed,
+                           all_rows=self.all or searching_tree)
+        if searching_tree:
+            self.screen.hint = "Esc back   Enter details"
         self.filter()
 
     def filter(self):
@@ -177,13 +194,16 @@ class Dashboard:
         for y,line in enumerate(lines,2):
             self.put(y,left," "+line,1 if y==2 or line.isupper() else 0)
         top = 2+len(lines)
-        self.put(top,left," "+p.header,4)
+        width = w-left-3  # cursor prefix and the last terminal cell
+        header, widths = p.layout(width)
+        self.put(top,left+2,header,4)
         top += 1
         capacity = h-top-3
         first = max(0,min(self.index-capacity//2,len(self.rows)-capacity))
         for y,r in enumerate(self.rows[first:first+capacity],top):
             selected = y-top+first==self.index
-            self.put(y,left,("› " if selected else "  ")+r.label.ljust(w-left),
+            label = table_line(r.cells,widths) if widths else r.label
+            self.put(y,left,("› " if selected else "  ")+fit(label,width),
                      2 if selected else 3 if r.kind=="decision" else 0)
         if not self.rows:
             self.put(top+1,left,"  No matches" if self.query else
@@ -202,7 +222,7 @@ class Dashboard:
         offset = 0
         while True:
             h,w = self.win.getmaxyx()
-            chunks = [l for s in lines for l in (textwrap.wrap(clean(s),width=max(8,w-7)) or [""])]
+            chunks = [l for s in lines for l in wrap_detail(s,max(8,w-7))]
             capacity = max(1,h-6)
             offset = max(0,min(offset,len(chunks)-capacity))
             self.win.erase()
@@ -285,7 +305,10 @@ class Dashboard:
         elif k in ("/","\x1b"):
             self.query = self.prompt("Search this view",self.query) if k=="/" else ""
             self.index = 0
-            self.filter()
+            if v=="knowledge":
+                self.refresh()
+            else:
+                self.filter()
         elif k in ("r","R"):
             self.refresh()
         elif k=="o" and v=="supply":
@@ -303,7 +326,14 @@ class Dashboard:
                 self.month = value//12,value%12+1
                 self.index,self.all = 0,False
                 self.refresh()
-        elif k==" " and row and row.kind=="aim":
+        elif k in ("c","C") and v=="knowledge" and not self.query:
+            self.all = not self.all
+            self.refresh()
+            if row:
+                target = row.data["id" if row.kind=="aim" else "parent"]
+                self.index = next((i for i,r in enumerate(self.rows)
+                                   if r.kind=="aim" and r.data["id"]==target),0)
+        elif k==" " and row and row.kind=="aim" and not self.query:
             self.collapsed.symmetric_difference_update([row.data["id"]])
             self.refresh()
         elif (action := action_for(v,k,row,self.section)):
@@ -373,10 +403,13 @@ def main():
         print(f"Terminal portal ready · local stock revision {revision} · web sync disabled")
         print(lab_browser.status(LAB))
     elif a.plain:
-        p = page(LAB,a.view,section=int(a.orders))
+        p = page(LAB,a.view,section=int(a.orders),all_rows=a.view=="knowledge")
         print(TITLES[VIEWS.index(a.view)]," · ",p.refreshed)
-        for line in [*p.warnings,*p.lines,p.header,*[r.label for r in p.rows]]:
+        header, widths = p.layout()
+        for line in [*p.warnings,*p.lines,header]:
             print(clean(line))
+        for row in p.rows:
+            print(table_line(row.cells,widths) if widths else clean(row.label))
         return int(bool(p.warnings))
     elif not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.error("Use an interactive terminal, or explicitly request a report with --plain.")

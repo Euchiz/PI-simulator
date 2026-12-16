@@ -78,7 +78,7 @@ def bookshelf(home):
     return papers
 
 
-def knowledge(home):
+def knowledge(home, *, include_claims=True):
     roots = [Path(s).resolve() for s in setting(home,"LAB_PORTAL_CARD_ROOTS",str(home)).split(os.pathsep) if s]
     # A single read transaction keeps aims, attached claims and pending proposals consistent.
     with closing(sqlite3.connect((home/"knowledge.db").resolve().as_uri()+"?mode=ro",uri=True)) as db:
@@ -92,6 +92,8 @@ def knowledge(home):
             out.append({k:str(fields.get(k) or "") for k in MAP_FIELDS})
         for a in db.execute("SELECT id,title,verdict,note,verdict_why,updated_by FROM aim ORDER BY id"):
             add(kind="aim",id=a["id"],parent=a["id"].rpartition(".")[0],title=a["title"],status=a["verdict"],detail=a["note"],setting=a["verdict_why"],author=a["updated_by"],review="\n".join(pending.get(a["id"],[])))
+        if not include_claims:
+            return out
         cards = {}
         for c in db.execute("SELECT id,aim,statement,status,detail,evidence,setting,author,card,source,status_reason FROM claim ORDER BY id"):
             ref = c["card"]

@@ -10,7 +10,7 @@ Use **Tab** or **← →** to switch views, **↑ ↓** to select a row and **En
 | 2 | Jobs | Counts by partition with a solid running bar and a shaded waiting bar, followed by jobs for your own Slurm account. Details include pending reason and time limit. |
 | 3 | Calendar | Current month with scheduled days marked. Use [ and ] for other months or A to toggle all open dates. |
 | 4 | Agents | Registered identities, runtime, status and last observation when available. |
-| 5 | Knowledge | Space folds and expands aims. Enter shows the record and available evidence. |
+| 5 | Knowledge | The tree opens with aim titles only. Space folds or expands a branch. C toggles claims. Search includes hidden claims and folded branches. Enter shows IDs, status, review notes and evidence. |
 | 6 | Data store | Search registered metadata. The dashboard does not open the dataset itself. |
 | 7 | Supply rack | O cycles through stock, order sheet and history. See the controls below. |
 | 8 | Bookshelf | Papers grouped by kind. Enter opens metadata and the local card. |
@@ -18,6 +18,8 @@ Use **Tab** or **← →** to switch views, **↑ ↓** to select a row and **En
 | 0 | Decisions | Agent, request time and question. D clears only the selected reminder after confirmation. |
 
 Use `lab portal status` to check local storage. In a noninteractive shell request a report explicitly with `lab portal --plain`, `lab portal jobs --plain` or `lab portal supply --orders --plain`. The output can contain record details. Choose where you send it. The portal reads local records and, under the Slurm profile, runs `squeue --local --me` for Jobs and Overview. Use R to request a new observation. A failed source is marked unavailable. Card readers limit file types, sizes and locations. Set `LAB_PORTAL_CARD_ROOTS` to approved experiment-card directories and `LAB_LIT_DIR` to the literature store.
+
+Data store and Supply rack resize their columns with the terminal. An ellipsis marks a shortened field. Search uses the full value, and **Enter** opens the full record. The selected row uses your terminal’s reverse colors. Plain reports retain full table values and include claims in Knowledge.
 
 ## Stock and purchases
 
