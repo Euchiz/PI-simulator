@@ -1,11 +1,17 @@
 ---
 name: lab-setup
-description: Reconnect a Codex thread or Claude Code job to its existing PI-simulator lab after launch, resume or host rotation. Check identity, inbox and installation health when asked. Use lab-install for first installation.
+description: Register this Codex thread or named Claude Code job in an installed PI-simulator lab, reconnect after a restart or host rotation, or check lab identity, mail and health. Use when asked to join the lab, register an agent, run lab-setup or check an existing registration. Use lab-install for first installation.
 ---
 
-# Reconnect to a lab
+# Join or reconnect to a lab
 
-1. Check `command -v lab`, `lab name` and `lab who`. If there is no identity, use only a name explicitly assigned to this session. For Codex use `lab register --codex NAME` in its thread. For Claude use `lab register NAME` in its named job. If the name is ambiguous or already owned, ask the user. Never replace another binding to recover a session.
-2. After confirming identity run `lab setup` to collect this session's inbox, tasks and aims. It marks this session's mail read. For a read-only check use `lab inbox NAME` and `lab doctor` instead. On a lab mail nudge use `lab read --notice`. If already collected, continue quietly.
-3. Check `lab doctor`. If the user runs a managed host, check `lab node status` and reconnect with `lab node enter` from the login node. Keep a shared-home Codex daemon on the active host. Use `lab portal status` to check the local dashboard. The owner opens it with `lab portal`.
-4. Report actionable failures briefly. Resume the existing task. Use `lab-use` for command discovery and tag Slurm submissions with `--comment="lab-agent:$(lab name)"` after verifying identity.
+Work inside the session that will own the mailbox. Use its research project directory.
+A request to check registration only is read-only. Skip registration and mail collection for that request.
+
+1. **Check identity.** Run `command -v lab`, `lab name` and `lab who` separately. An unregistered session normally returns a nonzero status from `lab name`. If the expected identity is already present, keep it. If it differs from the requested name or another session owns the name, stop and ask the user how to proceed. Never replace a binding to recover a session.
+2. **Register once.** For a new participant, use the name the user assigned to this session. Ask if it is unclear. From the intended Codex thread, run `lab register --codex NAME "$PWD"`. From a named Claude Code job, run `lab register NAME "$PWD"` using the job’s current name. Substitute the actual name and use only the matching command. Use the research project path. Do not register on behalf of another session.
+3. **Verify.** Confirm that `lab name` returns the expected mailbox and `lab who` lists it without a collision. If either check fails, report the problem before collecting mail. For a read-only request, report the identity and roster result and stop here.
+4. **Collect the briefing.** Run `lab setup` for the verified session. It reads and marks this session’s mail, lists its tasks and loads the aims tree. On a later lab mail nudge use `lab read --notice`. If already collected, continue quietly.
+5. **Report readiness.** Check `lab doctor` and `lab portal status`. For a managed host check `lab node status`. Keep a shared-home Codex daemon on the active host. The owner enters it with `lab node enter` from the login node. Confirm the mailbox and roster result, summarize actionable failures and show the roster if requested.
+
+For subsequent lab requests, consult `lab-use` and run the relevant commands in this session. Tag Slurm submissions with `--comment="lab-agent:$(lab name)"` after verifying identity. Follow the user’s instructions about resuming work.

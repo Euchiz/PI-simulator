@@ -2,7 +2,7 @@
 
 PI-simulator is a toolkit for coordinating research agents on a Linux workstation or HPC cluster.
 Codex and Claude Code sessions can exchange messages, hand off tasks and link findings to experiments.
-You can review progress and manage lab records from a terminal or browser.
+Describe the work in plain language and review progress in a terminal or browser.
 
 ## Architecture
 
@@ -22,26 +22,32 @@ On a cluster, all participating nodes need the same directory path and reliable 
 
 ## Quick install
 
-For a new lab, [verify and extract the release](docs/AGENT-SETUP.md#verify-the-release).
-From `PI-simulator/`, ask your agent to install PI-simulator or run the command below.
-For a preview, use `./install.sh --auto --check` first.
+The installer sets up the `lab` command and [agent skills](docs/AGENT-SETUP.md#what-gets-installed).
+Your agents can then handle registration and most lab operations. You’ll usually type commands only to enter a node or open a portal.
 
-```bash
-./install.sh --auto
-```
+**Install once per account.** [Verify and extract the release](docs/AGENT-SETUP.md#verify-the-release).
+Open an agent in `PI-simulator/` and ask it to **install PI-simulator and verify the setup**.
+For a manual install, run `./install.sh --auto`. Apply the printed `PATH` change if prompted.
 
-Setup detects the agent CLIs and scheduler, installs
-`~/.local/bin/lab` and links the [agent skills](docs/AGENT-SETUP.md#what-gets-installed).
-Apply the printed `PATH` command if prompted, then verify the installation.
+**Register each session once.** Open a Codex thread or named Claude Code job in its research project.
+Ask the agent to join the lab with a message like this.
 
-```bash
-lab doctor
-lab who
-lab portal status
-```
+> Use `lab-setup` to register this session as `analysis`. Confirm your lab name and show me the roster.
 
-A new lab has an empty roster. [Register each session](docs/AGENT-SETUP.md#add-participants)
-from its own thread or job. Run `lab help` for the command index.
+Choose a unique name for each agent. For Claude Code, use the job’s current name.
+The [`lab-setup` skill](docs/AGENT-SETUP.md#add-participants) handles registration and checks the roster.
+Resume the same session next time.
+
+## Daily use
+
+Chat with any registered agent. Agents with automatic skill selection consult [`lab-use`](skills/lab-use/SKILL.md)
+and run the relevant lab commands as you work.
+
+![From the terminal or a remote session, ask what is due in the next seven days. The agent checks the lab calendar and reports deadlines and owners.](docs/daily-use.svg)
+
+Use `lab node enter` with a [running Slurm host](docs/compute-node-mode.md). Skip this step on a workstation.
+Open `lab portal` in a terminal or `lab portal --browser` inside a [virtual desktop](docs/browser.md).
+For direct remote chat, enable Remote Control separately for each session and keep it running on the host.
 
 ## Key features
 

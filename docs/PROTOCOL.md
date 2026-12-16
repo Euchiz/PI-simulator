@@ -8,14 +8,13 @@ Consult `lab-use` when a step involves shared lab resources or operations, inclu
 Ask the PI in chat for a blocking decision. Also run `lab decision "one-line question"` once for a blocking decision or requested reminder. Routine questions and updates stay in chat. The PI can clear reminders in the [terminal](terminal.md) or [browser](browser.md) portal.
 
 ## Setup (once per session)
-```
-lab register <project> /path/to/project   # in the named Claude job
-lab register --codex <project> /path/to/project   # run in the Codex thread
-```
-Add the launcher directory (default `~/.local/bin`) to PATH, or call the CLI by full path.
+
+Ask each agent to use [`lab-setup`](AGENT-SETUP.md#add-participants) in its own project session.
+Give each Codex thread a unique name and use the current job name for Claude Code.
+Once the agent confirms its name and roster entry, it can use `lab-use` to handle requests in plain language.
 
 ## What each session does
-- **On start:** use `lab read` to read your inbox. For Codex startup guidance, see [mixed-lab setup](multi-cli.md).
+- **On resume** use `lab-setup` to check your identity and collect your mail if needed. For Codex startup guidance, see [mixed-lab setup](multi-cli.md).
 - **See who can receive mail:** `lab who` shows Claude sessions, bound Codex threads, and reviewers.
 - **To message another project:** `lab send <to> "<subject>" "<body>"` — validated against `lab who`;
   accepts a lab name or `@<id>` for a Claude job or Codex thread. `--force` can deliver to an offline inbox by name.

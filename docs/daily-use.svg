@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 408" width="936" height="408" role="img" aria-labelledby="title desc">
+  <title id="title">A day with PI-simulator</title>
+  <desc id="desc">On a managed cluster, use lab node enter. Check status with lab portal in a terminal or lab portal --browser on a desktop. Open a registered session in Codex or Claude Code. Alternatively, connect directly to a running session with Remote Control enabled. Ask what is due in the next seven days. The agent uses lab-use to check the calendar and report deadlines and owners.</desc>
+  <rect x="1" y="1" width="934" height="406" rx="20" fill="#f4f8f6" stroke="#ceded9" stroke-width="2"/>
+  <g stroke="#bed6cf" stroke-width="1.5" fill="white">
+    <rect x="18" y="18" width="555" height="222" rx="14"/>
+    <rect x="637" y="18" width="281" height="222" rx="14"/>
+  </g>
+  <g fill="none" stroke="#598779" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M296 241v25m-7-7 7 7 7-7M777 241v25m-7-7 7 7 7-7"/>
+    <path d="M53 90v118" stroke="#b3d5ca"/>
+  </g>
+  <g fill="#14674f">
+    <circle cx="53" cy="89" r="15"/><circle cx="53" cy="148" r="15"/><circle cx="53" cy="207" r="15"/>
+  </g>
+  <g fill="none" stroke="#14674f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="39" y="36" width="29" height="21" rx="4"/>
+    <path d="m45 42 4 4-4 4m8 1h7"/>
+    <rect x="662" y="33" width="17" height="27" rx="4"/>
+    <path d="M669 55h3"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#173c43">
+    <g font-size="22" font-weight="bold">
+      <text x="82" y="54">From your terminal</text>
+      <text x="694" y="54">Remote Control</text>
+    </g>
+    <g font-size="17" fill="#fff" font-weight="bold" text-anchor="middle">
+      <text x="53" y="95">1</text>
+      <text x="53" y="154">2</text>
+      <text x="53" y="213">3</text>
+    </g>
+    <g font-size="19">
+      <text x="82" y="96">Enter the lab node</text>
+      <text x="82" y="145">Check lab status</text>
+      <text x="82" y="167" font-size="16" fill="#426659">Terminal or desktop</text>
+      <text x="82" y="214">Choose an agent</text>
+      <text x="312" y="214" font-weight="bold">Codex or Claude Code</text>
+    </g>
+    <g font-family="monospace" fill="#14674f" font-size="18" font-weight="bold">
+      <text x="312" y="96">lab node enter</text>
+      <text x="312" y="142">lab portal</text>
+      <text x="312" y="167">lab portal --browser</text>
+    </g>
+    <text x="605" y="136" font-size="18" font-weight="bold" text-anchor="middle" fill="#426659">or</text>
+    <g font-size="19">
+      <text x="662" y="96">Connect directly to a</text>
+      <text x="662" y="122">session running on</text>
+      <text x="662" y="148">the lab host.</text>
+      <text x="662" y="190" font-size="17" fill="#426659">Enable remote access</text>
+      <text x="662" y="213" font-size="17" fill="#426659">for each session first.</text>
+    </g>
+    <rect x="18" y="275" width="900" height="115" rx="14" fill="#164e43"/>
+    <path d="M42 332H894" fill="none" stroke="#47776c"/>
+    <g font-size="19" font-weight="bold" fill="#b2e8d3">
+      <text x="42" y="311">You</text>
+      <text x="42" y="367">Your agent</text>
+    </g>
+    <text x="191" y="312" font-size="23" fill="white">“What’s due in the next seven days, and who owns it?”</text>
+    <text x="191" y="367" font-size="19" fill="white">Uses <tspan font-family="monospace" fill="#b2e8d3" font-weight="bold">lab-use</tspan> to check the calendar and report deadlines and owners.</text>
+  </g>
+</svg>

@@ -50,6 +50,7 @@ docs/architecture.svg
 docs/browser.md
 docs/calendar.md
 docs/compute-node-mode.md
+docs/daily-use.svg
 docs/dataset-registry.md
 docs/demo/build-demo-map.sh
 docs/drills/multi-cli-slurm.md

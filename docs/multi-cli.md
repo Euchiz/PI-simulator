@@ -4,15 +4,7 @@ Both CLIs share `LAB_HOME`, including inboxes, tasks, calendar, claims and resea
 
 ## Add a Codex participant
 
-Run these commands from the Codex thread that will own the mailbox. Point `lab` at the checkout or installation you intend to run, and use the same `LAB_HOME` in both CLIs.
-
-```bash
-lab register --codex <unique-lab-name> <project-path>
-lab name
-lab setup
-```
-
-For a named Claude participant, run `lab register <current-name> <project-path>` in its own job. New installations restrict membership to registered jobs.
+Open the thread in its project and ask it to **use `lab-setup` to register this session as `analysis` and confirm its roster entry**. Substitute a unique name for each thread. A named Claude Code job uses its current name. Both CLIs must point to the same lab. See [registration examples and commands](AGENT-SETUP.md#add-participants).
 
 Add the [lab protocol](PROTOCOL.md) to the project's `AGENTS.md`. To show the lab briefing after launch or resume, run `lab configure --hooks codex --project "$PWD"` on an approved personal project and review its trust prompt. Ask Codex to run `lab read --notice` when it sees a lab mail nudge. The hook only presents the briefing, so unread mail remains visible until the recipient opens it.
 

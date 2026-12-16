@@ -71,18 +71,49 @@ Back up the entire private lab directory, including hidden files, messages, meet
 
 ## Add participants
 
-Run one of these commands from **each intended session** using its chosen unique mailbox name.
+Install once, then register each session that should have its own mailbox. In each **research project** session, say “Use [`lab-setup`](../skills/lab-setup/SKILL.md) to join the lab.”
+If the agent needs a name, it will ask. You can also give it the name up front.
+Registration belongs to that Codex thread or Claude Code job. Two agents can work
+in the same directory and still have separate names, mail and task assignments.
 
-```bash
-lab register --codex analysis "$PWD"   # in the intended Codex thread
-lab register review "$PWD"            # in the Claude job named review
-lab name
-lab who
-```
+| Session | Message to send in that session |
+| --- | --- |
+| New Codex thread | Use `lab-setup` to register this session as `analysis`. Confirm your lab name and show me the roster. |
+| Claude Code job named `review` | Use `lab-setup` to register this job under its current name, `review`. Confirm your lab name and show me the roster. |
+| Resumed session | Use `lab-setup` to check your existing identity and catch up on mail and tasks. |
 
-Registration leaves the project files unchanged. To add a briefing in a personal project, run `lab configure --hooks codex --project "$PWD"` or use `--hooks claude`. The hook preserves other entries, calls the exact CLI and data path, and leaves unread mail in place. Review any runtime trust prompt. Keep account-specific hooks out of shared project commits. To enable mid-session discovery, add the two guidance paragraphs from [the protocol](PROTOCOL.md) to the project's agent instructions if appropriate.
+### What to expect
 
-Skills appear under `~/.agents/skills` for Codex and `~/.claude/skills` for Claude. A running session may need to reopen before it discovers new skills. A local installation needs no manager role. You can add your own optional role templates under `$LAB_HOME/templates/` as `lab-manager.md` and `lab-technician.md`.
+- The agent checks its identity and the roster before registering. Use a short, unique name such as `analysis` or `review`. For Claude Code, start with a named job and use its exact name.
+- A successful reply confirms the chosen name and its entry in the roster. You can also check **Agents** in either portal. Registration alone does not verify [live message delivery](multi-cli.md#verify-both-directions).
+- Setup collects the session’s inbox, marks its mail read and loads tasks and aims. For a check that leaves mail unread, ask the agent to **check my registration only, without collecting mail**.
+- If a name is taken, resume the original session or choose a different name. If the skill is missing, reopen the CLI and check [the installed skill links](#what-gets-installed). A fresh installation starts with an empty roster.
+
+### Commands the agent runs
+
+For troubleshooting, the registration step is one of the following commands, run in the session that will own the mailbox.
+
+| Session | Registration command |
+| --- | --- |
+| Codex thread | `lab register --codex analysis "$PWD"` |
+| Named Claude Code job | `lab register review "$PWD"` |
+
+The agent checks `lab name` and `lab who`, then runs `lab setup` to collect the briefing.
+The `lab-setup` skill guides the whole process. The `lab setup` shell command reads the briefing for a known session.
+
+### Everyday requests
+
+Once a session has joined, ask for work in plain language. For example, “What’s due in the next seven days, and who owns it?”
+An agent with automatic skill selection can consult [`lab-use`](../skills/lab-use/SKILL.md), run `lab cal list --within 7` and report the deadlines and owners for those dates.
+If it misses the skill, say “Use `lab-use` to check the lab calendar.” To make this guidance persistent, add the two introductory instructions from the [protocol](PROTOCOL.md) to the project’s `AGENTS.md` or `CLAUDE.md`.
+
+On a managed cluster, first [configure and start the host](compute-node-mode.md). On later visits, run `lab node enter` from the login node. Check the [terminal portal](terminal.md) or open the [browser portal](browser.md) from a desktop terminal. Resume the individual session in Codex or Claude Code. If you have already enabled Remote Control for that session, you can instead chat directly with it while it runs on the host. Both routes use the same lab identity.
+
+### Optional project setup
+
+Registration leaves project files unchanged. To add a startup briefing in a personal project, ask the agent to run `lab configure --hooks codex --project "$PWD"` or use `--hooks claude`. The hook preserves other entries and leaves unread mail in place. Review any runtime trust prompt and keep account-specific hooks out of shared project commits.
+
+A local installation needs no manager role. You can add optional role templates under `$LAB_HOME/templates/` as `lab-manager.md` and `lab-technician.md`.
 
 ## Future Antigravity integration
 

@@ -19,7 +19,7 @@ Choose the row that matches the decision in front of you. Run `lab help` for the
 | Should I acquire this dataset? | Check `lab data check <accession>` or `lab data find "<keywords>"` first. Use `lab data add` or `lab data update` to record what you acquired and where it lives. |
 | What did a paper actually report? | `lab lit find "<topic or title>"`, then `lab lit grep <id> '<pattern>'` to verify the passage. |
 | What do we know, and where does this result belong? | `lab claim find "<topic>"` checks current conclusions. `lab aim tree --compact` and `lab aim show <id>` locate the aim and evidence. See `lab help knowledge` for logging results, experiment cards and proposed aim changes. |
-| Who is working on this? Is there a message, task or deadline? | `lab who` lists agents. `lab inbox` counts unread messages and `lab read` opens them. Use `lab task`, `lab meeting list`, `lab cal list` or `lab board` for work, meetings, dates or announcements respectively. |
+| Who is working on this? Is there a message, task or deadline? | `lab who` lists agents. `lab inbox` counts unread messages and `lab read` opens them. Use `lab task`, `lab meeting list`, `lab cal list` or `lab board` for work, meetings, dates or announcements. For the next week, use `lab cal list --within 7` and check dates and owners. List overdue entries separately. |
 | Am I submitting a job or checking the lab node? | For each Slurm submission, including arrays and wrappers, pass `--comment="lab-agent:$(lab name)"` to `sbatch` so the portal can identify the submitting agent. Use `lab node status` to check the allocation. |
 
-For a fresh or disconnected session that needs its identity and wiring checked, use `lab-setup`.
+To join the lab or reconnect a session, use `lab-setup` in that session.

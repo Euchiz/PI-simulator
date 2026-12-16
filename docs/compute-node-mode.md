@@ -54,9 +54,8 @@ lab migrate move                     # on the NEW node: resume the transcripts
 lab migrate aftercheck               # verify, and check no name is live twice
 ```
 
-`lab migrate move` auto-runs the `lab-setup` skill in each resumed session, so they come back with
-identity repaired, inbox consumed, watcher armed — and then **stop**, rather than resuming work
-unattended at 3am.
+By default, `lab migrate move` asks each resumed Claude session to run [`lab-setup`](AGENT-SETUP.md#add-participants),
+check its identity, collect mail and wait for instructions. Verify the roster after the move.
 
 ## Configuration
 
