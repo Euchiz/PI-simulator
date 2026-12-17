@@ -12,6 +12,10 @@
 # successor and publishes the migration registry to NFS. The SUCCESSOR polls for greenlight and
 # pulls. The actor is always the host that will still exist when the work lands.
 set -uo pipefail
+if [[ "${LAB_EXPERIMENTAL_HOST:-0}" != 1 || ! -e "$(dirname "$0")/../.git" ]]; then
+  echo "lab: experimental Slurm hosting is disabled in local mode." >&2
+  exit 1
+fi
 . "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/lab-common.sh"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 HOSTF="$LAB_HOME/host.json"

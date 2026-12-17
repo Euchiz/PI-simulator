@@ -9,7 +9,7 @@ resumes anything — `move`/`aftercheck` do that, on the NEW node.
 """
 import argparse, glob, json, os, re, subprocess, sys, datetime
 
-from lab_identity import CLAUDE_JOBS, enroll, registered_only
+from lab_identity import CLAUDE_JOBS, enroll, registered_only, experimental_host
 
 HOME = os.path.expanduser("~")
 LAB  = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -759,6 +759,8 @@ def build_parser():
 
 
 def main():
+    if not experimental_host():
+        die("Managed Slurm migration is disabled in local mode.")
     p = build_parser()
     a = p.parse_args()
     sys.exit(a.fn(a) or 0)

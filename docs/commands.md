@@ -124,11 +124,11 @@ Agents can use --plain for a noninteractive report. Reports can contain private 
 
 ### node
 
-- `lab node status` checks the managed Slurm host. `lab node enter` attaches from the login node.
-- `lab portal jobs --plain` checks your Slurm queue. For a submission, verify `lab name` first and pass `--comment="lab-agent:$(lab name)"` to sbatch, including arrays and wrappers.
-- `lab node start` submits a host job. `lab node rotate` starts a handoff. `lab node stop` cancels the allocation.
+- `lab node status` reports local mode on the current machine.
+- `lab portal jobs --plain` checks your Slurm queue when squeue is available in the Slurm profile.
+- Managed hosting is experimental and disabled in this distribution. Commands including `lab node enter` and `lab node start` cannot allocate or attach to a job.
 
-Review the host settings before starting. A managed host can submit its own successor.
+For a separate research job, verify `lab name` first and pass `--comment="lab-agent:$(lab name)"` to sbatch, including arrays and wrappers.
 
 ## Record
 
@@ -192,6 +192,17 @@ Review what the external service can receive before sending material.
 - `lab configure --hooks codex --project PATH` adds a startup briefing to a project. Use --hooks claude for Claude Code.
 - `lab init PATH` initializes local registries. Use the installer for first-time setup.
 
+### upgrade
+
+- Check `lab --version`. Verify the newer release and extract it in a fresh directory.
+- Use `lab upgrade PATH --check` to preview, then `lab upgrade PATH` with the extracted PI-simulator directory.
+- From the newer release, `./install.sh --upgrade` also works for v0.8.0. Existing lab settings and data stay in place.
+
+### uninstall
+
+- `lab uninstall` previews removal. Use `lab uninstall --yes` to remove the managed code, launcher and matching standard skill links.
+- Your lab records, configuration and project files stay in place. Remove optional project briefings first with `lab configure --hooks codex --project PATH --remove` or use --hooks claude.
+
 ### register · projects · manager · technician
 
 - Ask each intended session to use the lab-setup skill in its research project.
@@ -209,7 +220,4 @@ Use doctor to check readiness. A successful check does not verify live message d
 ### refresh · migrate
 
 - `lab refresh --all --dry-run` previews which Claude sessions would stop. `lab refresh NAME` or `lab refresh --all` stops sessions for a manual resume.
-- `lab migrate status` checks the handoff. `lab migrate depart` begins draining the old host. Adding --stop-sessions stops drained sessions.
-- `lab migrate move --dry-run` previews the new host transition. `lab migrate move` resumes sessions. `lab migrate aftercheck` verifies the result.
-
-Review the compute-node guide and supervise the first handoff. Use `lab migrate --help` for the complete list.
+- `lab migrate` is experimental and disabled in this distribution. Local sessions stay on the current machine.

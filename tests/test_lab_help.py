@@ -83,12 +83,12 @@ class HelpIndex(unittest.TestCase):
             (("register", "--codex", "owner", "-h"), "lab register"),
             (("health", "--help"), "live calendar"),
             (("refresh", "--all", "--help"), "--dry-run"),
-            (("node", "start", "--help"), "lab node start"),
+            (("node", "start", "--help"), "disabled"),
             (("ext", "review", "send", "--help"), "lab ext"),
             (("meeting", "close", "-h"), "lab meeting close"),
             (("portal", "stop", "--help"), "--browser"),
             (("decision", "--clear", "test", "--help"), "--clear"),
-            (("migrate", "depart", "--stop-sessions", "--help"), "--no-notify"),
+            (("migrate", "depart", "--stop-sessions", "--help"), "disabled"),
             (("install", "--auto", "-h"), "--check"),
         ]:
             with self.subTest(args=args):
@@ -118,7 +118,7 @@ class HelpIndex(unittest.TestCase):
             self.assertNotEqual(index, self.help(*args))
         self.env.update(LAB_HOST_WARN_HOURS="invalid", LAB_TOOL_VERIFY_STALE_DAYS="invalid")
         self.assertIn("--invocation", self.help("help", "tool", "add"))
-        self.assertIn("--deadline-hours", self.help("help", "migrate", "depart"))
+        self.assertIn("disabled", self.help("help", "migrate", "depart"))
         self.assertIn("lab help calendar", self.help("help", "calendr", code=2))
         self.assertIn("invalid choice", self.help("help", "task", "bogus", code=2))
         self.env["LAB_HOME"] = str(self.home / "missing")

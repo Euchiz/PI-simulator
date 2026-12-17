@@ -22,17 +22,17 @@ ALIASES = {
 TOPICS = {
     "knowledge": ("claim", "aim", "card", "map"),
     "messaging": ("who", "inbox", "send"),
-    "admin": ("install", "register", "setup", "doctor", "node", "portal"),
+    "admin": ("install", "upgrade", "uninstall", "register", "setup", "doctor", "node", "portal"),
 }
 # Only these parser factories may be loaded, never a path supplied by the caller.
 PARSERS = {
     "data": ("lab-data", "build_parser"), "tool": ("lab-tool", "build_parser"),
     "task": ("lab-task", "build"), "cal": ("lab-cal", "build_parser"),
-    "lit": ("lab-lit", "build_parser"), "migrate": ("lab-migrate", "build_parser"),
+    "lit": ("lab-lit", "build_parser"),
     "supply": ("lab_supply.py", "parser"), "decision": ("lab_decision.py", "build_parser"),
     "portal": ("lab_portal.py", "build_parser"),
 }
-INSTALL = ("install", "configure", "doctor")
+INSTALL = ("install", "upgrade", "uninstall", "configure", "doctor")
 KNOW = ("claim", "know", "aim", "card", "map", "branch", "facts")
 
 

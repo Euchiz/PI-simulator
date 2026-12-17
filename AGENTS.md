@@ -1,5 +1,7 @@
 # Installing PI-simulator for a researcher
 
+The release runs locally on the current machine. Managed Slurm hosting and migration are disabled. For an existing installation, consult `skills/lab-install/SKILL.md` and use the explicit upgrade or uninstall path only when requested. Preserve the lab directory.
+
 For a new installation, use the researcher's own account. From the extracted release run `./install.sh --auto`. For a preview only, append `--check`. Do not install during a code review or development task. Run tests with temporary homes.
 
 - On failure, read the specific error. Preserve existing files and installations. Retry the same release and options after fixing the cause. Never change runtime, profile, data directory or shell configuration just to bypass a conflict.

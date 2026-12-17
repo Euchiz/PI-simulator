@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 408" width="936" height="408" role="img" aria-labelledby="title desc">
   <title id="title">A day with PI-simulator</title>
-  <desc id="desc">On a managed cluster, use lab node enter. Check status with lab portal in a terminal or lab portal --browser on a desktop. Open a registered session in Codex or Claude Code. Alternatively, connect directly to a running session with Remote Control enabled. Ask what is due in the next seven days. The agent uses lab-use to check the calendar and report deadlines and owners.</desc>
+  <desc id="desc">Start in your working directory on the current machine. Check status with lab portal in a terminal or lab portal --browser on a desktop. Open a registered session in Codex or Claude Code. Alternatively, connect directly to a running session with Remote Control enabled. Ask what is due in the next seven days. The agent uses lab-use to check the calendar and report deadlines and owners.</desc>
   <rect x="1" y="1" width="934" height="406" rx="20" fill="#f4f8f6" stroke="#ceded9" stroke-width="2"/>
   <g stroke="#bed6cf" stroke-width="1.5" fill="white">
     <rect x="18" y="18" width="555" height="222" rx="14"/>
@@ -30,14 +30,14 @@
       <text x="53" y="213">3</text>
     </g>
     <g font-size="19">
-      <text x="82" y="96">Enter the lab node</text>
+      <text x="82" y="96">Open your project</text>
       <text x="82" y="145">Check lab status</text>
       <text x="82" y="167" font-size="16" fill="#426659">Terminal or desktop</text>
       <text x="82" y="214">Choose an agent</text>
       <text x="312" y="214" font-weight="bold">Codex or Claude Code</text>
     </g>
     <g font-family="monospace" fill="#14674f" font-size="18" font-weight="bold">
-      <text x="312" y="96">lab node enter</text>
+      <text x="312" y="96">cd your-project</text>
       <text x="312" y="142">lab portal</text>
       <text x="312" y="167">lab portal --browser</text>
     </g>
@@ -45,7 +45,7 @@
     <g font-size="19">
       <text x="662" y="96">Connect directly to a</text>
       <text x="662" y="122">session running on</text>
-      <text x="662" y="148">the lab host.</text>
+      <text x="662" y="148">your machine.</text>
       <text x="662" y="190" font-size="17" fill="#426659">Enable remote access</text>
       <text x="662" y="213" font-size="17" fill="#426659">for each session first.</text>
     </g>

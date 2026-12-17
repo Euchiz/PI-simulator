@@ -29,7 +29,7 @@ Pick the relevant step. Run the commands in this session. Use `lab help` for the
 
 ## Execute
 
-- Check `lab node status` for a managed host or `lab portal jobs --plain` for the queue.
+- Use `lab portal jobs --plain` to check the local Slurm queue. Managed hosting and migration are disabled in the release.
 - Verify `lab name` before submitting. Include `--comment="lab-agent:$(lab name)"` on every sbatch submission, including arrays and wrappers.
 - Use `lab doctor` for diagnostics. `lab health` can send reminders.
 

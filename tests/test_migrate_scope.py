@@ -56,7 +56,7 @@ class MigrateScope(unittest.TestCase):
         for s in sessions:                                    # every session is resumable
             (project / f"{s['sessionId']}.jsonl").write_text("{}\n")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("SLURM_", "CLAUDE_", "LAB_"))}
-        self.env.update(CLAUDE_CONFIG_DIR=str(self.claude), LAB_HOME=str(self.lab), PATH=f"{bindir}:{os.environ['PATH']}",
+        self.env.update(LAB_EXPERIMENTAL_HOST="1", CLAUDE_CONFIG_DIR=str(self.claude), LAB_HOME=str(self.lab), PATH=f"{bindir}:{os.environ['PATH']}",
                         TEST_SESSIONS=str(self.sessions), TEST_STOPS=str(self.stops))
 
     def child(self, job):

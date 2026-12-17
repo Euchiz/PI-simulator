@@ -40,6 +40,13 @@ def _state(path):
     return state if isinstance(state, dict) else {}
 
 
+def experimental_host():
+    # A release, including a managed copy installed from Git, has no host backend.
+    root = Path(__file__).resolve().parents[1]
+    return (os.getenv("LAB_EXPERIMENTAL_HOST") == "1" and (root / ".git").exists()
+            and (root / "bin/lab-node").is_file() and (root / "bin/lab-migrate").is_file())
+
+
 def registered_only():
     # A portable installation stays opt-in even when invoked outside the shell dispatcher.
     return os.environ.get("LAB_ROSTER_MODE") == "registered" or (LAB / ".pi-install.json").exists()

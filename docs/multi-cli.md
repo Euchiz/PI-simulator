@@ -29,12 +29,8 @@ These historical checks cover earlier releases. They do not establish minimum ve
 | v0.8.0 candidate | Claude Code 2.1.339 roster check. Codex CLI 0.174.0 was present during staging. |
 | v0.7.0 | Claude Code 2.1.286 cross-session messaging. |
 
-See the [mixed-runtime Slurm drill](drills/multi-cli-slurm.md) for the handoff procedure and the scope of its tests.
+## Local mode on an HPC cluster
 
-## Slurm host mode
+Run the CLI on the machine you selected under your own account. Keep sessions sharing a Codex home and its background server on one machine at a time. A shared filesystem does not carry the running server between machines. Before switching machines, finish active work and check the original machine for background sessions. PI-simulator leaves existing sessions and Remote Control settings alone.
 
-`LAB_HOST_CODEX=1` opts into running the Codex daemon from `lab node`'s batch step. Set `LAB_CODEX_HOST_BIN` to the absolute path of the chosen Codex executable, available on both allocations. For an npm installation, use a wrapper that invokes the pinned Node executable by absolute path so the scheduled health check can run it with its restricted `PATH`. `lab node start` checks that path before submitting the job, and the successor checks it again before launching the daemon. Set `LAB_HOST_CODEX_REMOTE_CONTROL=1` if humans need to attach through Codex Remote Control. Verify the binary version and persistent state configuration on both allocations. If state is on NFS, confirm its SQLite journal mode and cross-client locking before use.
-
-Senders anywhere on the shared filesystem record mail in the inbox. The lab host checks bound Codex inboxes about once a minute and queues wakes locally. The predecessor pauses dispatch during rotation. The successor waits for the existing Slurm handoff and then starts the daemon and wakes threads with unread mail. Threads without unread mail can be opened by the human as needed.
-
-For the first rotation, checkpoint each pilot agent's next action, working directory and independently submitted Slurm job IDs on shared storage. Send a message from a login node during the handoff, confirm there is one consuming thread on the successor, and test a human reconnect. Claude's existing migration commands handle Claude session shutdown and resume. Codex turn checkpointing and human reconnect need verification on the actual cluster before unattended use.
+The Slurm profile enables local queue inspection with `squeue`. Managed allocations, automatic handoff and batch-hosted Codex are experimental and excluded from the release.

@@ -140,6 +140,12 @@ echo '[{"id":"one"},{"id":"other"}]'
         command = entries[1]["hooks"][0]["command"]
         self.assertEqual(command,json.loads((project/".claude/settings.json").read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"])
         self.assertIn("lab-use", self.invoke("bash","-c",command))
+        self.lab("configure","--hooks","codex","--project",project,"--remove")
+        after = json.loads(hooks.read_text())
+        self.assertEqual(after["hooks"]["SessionStart"],entries[:1])
+        self.assertEqual(after["extra"],42)
+        self.lab("uninstall","--yes")
+        self.assertEqual(self.invoke("bash","-c",command),"")
         self.assertFalse(self.data.exists())
         self.assertFalse((home/"portal.json").exists())
 
@@ -175,26 +181,25 @@ echo '[{"id":"one"},{"id":"other"}]'
         self.install("--runtime","antigravity","--skills-dir",dest,ok=False)
         self.assertEqual(list(dest.iterdir()),[dest/"lab-use"])
 
-    def test_slurm_uses_only_local_resource_overrides(self):
-        self.entry.parent.mkdir(parents=True)
-        stub = self.entry.parent / "sbatch"
-        stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/args"\necho 123\n')
-        stub.chmod(0o700)
-        for cmd in ("squeue","srun"):
-            (self.entry.parent/cmd).symlink_to(stub)
-        self.install("--profile","slurm")
-        self.lab("node","start")
-        args = (self.home/"args").read_text()
-        self.assertNotIn("--partition=", args)
-        self.assertNotIn("--mem=", args)
-        self.assertNotIn("--cpus-per-task=", args)
-        (self.data/"host.json").unlink()
-        with (self.data/"lab.env").open("a") as config:
-            config.write("LAB_HOST_PARTITION=custom\nLAB_HOST_CPUS=3\nLAB_HOST_MEM=7G\n")
-        self.lab("node","start")
-        args = (self.home/"args").read_text()
-        for flag in ("--partition=custom", "--mem=7G", "--cpus-per-task=3"):
-            self.assertIn(flag, args)
+    def test_packaged_host_actions_stay_disabled_even_with_legacy_flags(self):
+        for name in ("squeue","sbatch","srun","scancel","tmux","codex","claude"):
+            exe = self.tools/name
+            exe.write_text('#!/bin/bash\ntouch "$HOME/attempted"\nexit 42\n')
+            exe.chmod(0o700)
+        self.assertIn("Local mode", self.install())
+        config = self.data/"lab.env"
+        with config.open("a") as f:
+            f.write("LAB_HOST_CODEX=1\nLAB_EXPERIMENTAL_HOST=1\n")
+        self.assertIn("Local mode", self.lab("node","status"))
+        for name in ("bin/lab-node","bin/lab-migrate","examples/codex-lab-host.sh"):
+            self.assertFalse((self.code/name).exists())
+        for args in (("node","enter"),("node","attach"),("node","start"),("node","rotate"),
+                     ("node","stop"),("node","_run"),("node","_register"),("migrate","depart"),
+                     ("migrate","move"),("roster","dispatch-codex")):
+            with self.subTest(args=args):
+                self.assertIn("disabled",self.lab(*args,ok=False,LAB_EXPERIMENTAL_HOST="1"))
+        self.assertFalse((self.home/"attempted").exists())
+        self.assertFalse((self.data/"host.json").exists())
 
     def test_optional_slurm_preflight_does_not_submit_jobs(self):
         self.entry.parent.mkdir(parents=True)

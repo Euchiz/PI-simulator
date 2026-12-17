@@ -15,7 +15,7 @@ import time
 import uuid
 
 from lab_identity import (
-    CODEX_ROSTER, LAB, enroll, enrolled, claude_jobs, claude_name, codex_bindings, pkey,
+    CODEX_ROSTER, LAB, experimental_host, enroll, enrolled, claude_jobs, claude_name, codex_bindings, pkey,
     resolve_self, session_name, thread_id,
 )
 
@@ -285,6 +285,9 @@ def acknowledge_codex(key):
 
 
 def dispatch_codex_mail():
+    if not experimental_host():
+        print("lab: host dispatch disabled in local mode.", file=sys.stderr)
+        return 1
     job = os.environ.get("SLURM_JOB_ID")
     try:
         host = json.loads((LAB / "host.json").read_text())
@@ -319,7 +322,7 @@ def cmd_wake(key, retry=False):
         print(f"↪ '{key}' is an external reviewer; its daemon checks the inbox.")
         return 0
     if row["kind"] == "codex":
-        if os.environ.get("LAB_HOST_CODEX") == "1":
+        if experimental_host() and os.environ.get("LAB_HOST_CODEX") == "1":
             print(f"↪ '{key}': the lab host will dispatch the wake-up.")
             return 0
         return notify_codex(key, row["jid"], retry=retry)
@@ -375,7 +378,7 @@ elif cmd == "self":
 elif cmd == "wake" and len(sys.argv) == 3: sys.exit(cmd_wake(sys.argv[2]))
 elif cmd == "retry" and len(sys.argv) == 3:
     key = pkey(sys.argv[2])
-    if key and key in codex_bindings() and os.environ.get("LAB_HOST_CODEX") == "1":
+    if key and key in codex_bindings() and experimental_host() and os.environ.get("LAB_HOST_CODEX") == "1":
         folder = _wake_dir()
         with (folder / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)

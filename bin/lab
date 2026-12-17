@@ -8,12 +8,13 @@ set -euo pipefail
 # Resolve help before any lab.env, identity lookup, command handler or state change.
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 case "${1:-}" in
+  --version) printf 'PI-simulator %s\n' "$(<"$SELF/../VERSION")"; exit 0;;
   ""|help|-h|--help) exec python3 -IB "$SELF/lab_help.py" "$@";;
 esac
 # Accept the help verb for command families. A message body or name can still be "help".
 if [[ "${2:-}" == help ]]; then
   case "$1" in
-    task|meeting|data|tool|tools|lit|literature|paper|papers|claim|know|aim|aims|card|branch|cal|calendar|supply|roster|node|portal|ext|migrate|health)
+    task|meeting|data|tool|tools|lit|literature|paper|papers|claim|know|aim|aims|card|branch|cal|calendar|supply|roster|node|portal|ext|migrate|health|upgrade|uninstall)
       exec python3 -IB "$SELF/lab_help.py" help "$1" "${@:3}";;
   esac
 elif [[ "$1" == ext && "${3:-}" == help && "$2" != setup && "$2" != keepalive ]]; then
@@ -25,6 +26,20 @@ for arg in "$@"; do
     -h|--help) exec python3 -IB "$SELF/lab_help.py" "$@";;
   esac
 done
+# Keep local node queries independent of scheduler tools and private shell settings.
+case "$1" in
+  upgrade|uninstall) exec python3 -IB "$SELF/lab_install.py" "$@";;
+  node|migrate)
+    if [[ "${LAB_EXPERIMENTAL_HOST:-0}" != 1 || ! -e "$SELF/../.git" ||
+          ! -f "$SELF/lab-node" || ! -f "$SELF/lab-migrate" ]]; then
+      if [[ "$1" == node && "${2:-status}" == status ]]; then
+        printf 'Local mode on %s. Managed Slurm hosting is disabled.\n' "$(hostname)"
+        exit 0
+      fi
+      echo "lab: managed Slurm hosting and migration are disabled in local mode. Use lab portal on this machine." >&2
+      exit 1
+    fi;;
+esac
 . "$SELF/lab-common.sh"
 
 cmd_register() {
@@ -207,7 +222,7 @@ EOF
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
-  install|configure|doctor) exec python3 -I "$SELF/lab_install.py" "$cmd" "$@";;
+  install|upgrade|uninstall|configure|doctor) exec python3 -I "$SELF/lab_install.py" "$cmd" "$@";;
   portal)    exec python3 "$SELF/lab_portal.py" "$@";;
   init)      cmd_init "$@";;
   register)  cmd_register "$@";;

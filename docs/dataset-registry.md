@@ -56,8 +56,7 @@ a SQLite transaction. Snapshot generation runs separately.
 | `lab data audit` | Checks registered paths and reports missing locations and unverified rows. |
 | `lab data maint` | Runs all three operations. |
 
-The [managed Slurm host](compute-node-mode.md) schedules daily maintenance.
-Other installations can run these commands on demand. Keep exports private and
+Run these commands on demand or schedule them separately. Keep exports private and
 [back up](AGENT-SETUP.md#configuration-and-backups) both the registry and the underlying files.
 
 ## SQLite schema

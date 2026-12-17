@@ -4,7 +4,7 @@ Prints a human/LLM-readable report to stdout. Exit 0 always (judgment is downstr
 import json, os, re, glob, sys, subprocess
 from datetime import datetime, timezone
 
-from lab_identity import claude_jobs, codex_bindings
+from lab_identity import claude_jobs, codex_bindings, experimental_host
 
 HOME = os.path.expanduser("~")
 LAB = os.environ.get("LAB_HOME", os.path.join(HOME, "lab"))
@@ -235,7 +235,7 @@ else:
 #      nobody has read yet is ordinary inbox backlog, reported above.
 # Quiet while the host job drains for a rotation (.paused-<job>): that gap is expected.
 codex_bound = codex_bindings()
-host_codex = os.environ.get("LAB_HOST_CODEX", "0") == "1"
+host_codex = experimental_host() and os.environ.get("LAB_HOST_CODEX", "0") == "1"
 if codex_bound or host_codex:
     lines.append("")
     lines.append("Codex host daemon:")
@@ -244,7 +244,7 @@ if codex_bound or host_codex:
         flags.append(f"Codex binding '{key}' collides with a Claude session name — its mail is held until "
                      f"one is renamed or `lab roster unbind {key}`")
     if not host_codex:
-        lines.append(f"  off (LAB_HOST_CODEX is not 1): {len(codex_bound)} bound thread(s) are woken directly, "
+        lines.append(f"  off (local mode): {len(codex_bound)} bound thread(s) are woken directly, "
                      "which only works from the node running their daemon")
     else:
         try:

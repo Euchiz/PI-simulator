@@ -45,7 +45,8 @@ def verify(path, selected, prefix="PI-simulator"):
                 raise ValueError(f"Unapproved release entry: {name}")
             found.add(relative)
             if not site and (relative.startswith(("portal/","assets/portal/","skills/lab-site/")) or
-                             name.name in ("relay.py","lab-portal-sync","hosting.example.json")):
+                             name.name in ("relay.py","lab-portal-sync","hosting.example.json",
+                                           "lab-node","lab-migrate","codex-lab-host.sh")):
                 raise ValueError(f"Unexpected local state or optional Site asset: {name}")
             if name.name in {"lab.env", "portal.json", "host.json", ".pi-install.json", "agent.env",
                              ".pi-ready", ".pi-release.json", ".roster.tsv", ".codex-roster.json", ".env", "registry.md", "BOARD.md",

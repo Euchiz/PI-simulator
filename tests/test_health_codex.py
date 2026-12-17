@@ -28,7 +28,7 @@ class CodexHealth(unittest.TestCase):
         self.stub = root / "codex"
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("CLAUDE_", "CODEX_", "LAB_", "SLURM_"))}
-        self.env.update(LAB_HOME=str(self.lab), CLAUDE_CONFIG_DIR=str(root / "claude-config"),
+        self.env.update(LAB_EXPERIMENTAL_HOST="1", LAB_HOME=str(self.lab), CLAUDE_CONFIG_DIR=str(root / "claude-config"),
                         LAB_HOST_CODEX="1", LAB_CODEX_HOST_BIN=str(self.stub))
         self.daemon("running", "0.174.0", "0.174.0")
         self.host(os.uname().nodename)

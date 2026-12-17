@@ -49,4 +49,4 @@ to preserve references when replacing a tool.
 
 `lab tool audit` checks registered paths and reports missing, stale or unverified entries.
 `lab tool maint` also writes `TOOLS.md` and `tools.csv` under `$LAB_HOME`. Run it on demand
-or through the [managed Slurm host](compute-node-mode.md). For all commands, run `lab help tools`.
+or schedule it separately. For all commands, run `lab help tools`.

@@ -2,6 +2,7 @@
 AGENTS.md
 LICENSE
 README.md
+VERSION
 adapters/TEMPLATE.sh
 adapters/agy.sh
 adapters/codex.sh
@@ -22,9 +23,7 @@ bin/lab-know-seed
 bin/lab-lit
 bin/lab-meeting
 bin/lab-memwatch
-bin/lab-migrate
 bin/lab-msg
-bin/lab-node
 bin/lab-roster
 bin/lab-scanwatch
 bin/lab-supply
@@ -38,6 +37,7 @@ bin/lab_desktop.py
 bin/lab_help.py
 bin/lab_identity.py
 bin/lab_install.py
+bin/lab_lifecycle.py
 bin/lab_portal.py
 bin/lab_portal_feeds.py
 bin/lab_slurm_attribution.py
@@ -51,11 +51,9 @@ docs/architecture.svg
 docs/browser.md
 docs/calendar.md
 docs/commands.md
-docs/compute-node-mode.md
 docs/daily-use.svg
 docs/dataset-registry.md
 docs/demo/build-demo-map.sh
-docs/drills/multi-cli-slurm.md
 docs/external-reviewers.md
 docs/knowledge-map.md
 docs/knowledge-map.png
@@ -65,7 +63,6 @@ docs/terminal.md
 docs/tool-registry.md
 examples/CLAUDE.md.example
 examples/codex-hooks.json.example
-examples/codex-lab-host.sh
 examples/crontab.example
 examples/lab.env.example
 examples/settings.json.example
@@ -83,13 +80,12 @@ tests/test_agent_workflows.py
 tests/test_auto_install.py
 tests/test_browser.py
 tests/test_decision.py
-tests/test_health_codex.py
 tests/test_lab_aim.sh
 tests/test_lab_card.sh
 tests/test_lab_help.py
 tests/test_lab_know.sh
 tests/test_lab_tool.sh
-tests/test_migrate_scope.py
+tests/test_lifecycle.py
 tests/test_multi_cli.py
 tests/test_portable.py
 tests/test_release.py

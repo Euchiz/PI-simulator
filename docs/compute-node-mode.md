@@ -1,9 +1,11 @@
-# Compute-node mode
+# Experimental compute-node mode
+
+**Development checkout only.** Installed copies and release archives exclude these programs. In an isolated development checkout with a disposable lab, set `LAB_EXPERIMENTAL_HOST=1` explicitly in the invoking shell to test the host backend. Starting a host enables successor submission. Keep the opt-in scoped to that checkout. Review [the mixed-runtime drill](drills/multi-cli-slurm.md) and local policy before testing.
 
 Run long-lived agent sessions in a permitted Slurm allocation. Supervise the first rotation and verify that the successor has access to the same files, CLIs and scheduler tools. Follow local cluster policy for resource requests and persistent allocations.
 
 The migration procedure below covers named Claude Code jobs. Codex participants use
-[thread bindings and host dispatch](multi-cli.md#slurm-host-mode). See the
+[thread bindings](multi-cli.md) and optional host dispatch. See the
 [mixed-runtime drill](drills/multi-cli-slurm.md) before rotating both runtimes.
 
 ## The model

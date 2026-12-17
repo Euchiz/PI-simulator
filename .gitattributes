@@ -1,0 +1,9 @@
+# Managed hosting is a source-checkout experiment.
+/bin/lab-node export-ignore
+/bin/lab-migrate export-ignore
+/docs/compute-node-mode.md export-ignore
+/docs/drills/multi-cli-slurm.md export-ignore
+/examples/codex-lab-host.sh export-ignore
+/tests/test_health_codex.py export-ignore
+/tests/test_migrate_scope.py export-ignore
+/tests/test_experimental_host.py export-ignore

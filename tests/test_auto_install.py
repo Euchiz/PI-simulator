@@ -84,9 +84,9 @@ class AutoInstall(unittest.TestCase):
         self.assertFalse((self.data/"host.json").exists())
         self.assertFalse((self.data/"portal.json").exists())
 
-    def test_partial_slurm_stops_and_explicit_generic_works(self):
+    def test_queue_reader_is_optional_and_generic_stays_local(self):
         self.stub("squeue")
-        self.assertIn("Load Slurm", self.auto(ok=False))
+        self.assertIn("Local mode | Profile slurm", self.auto("--check"))
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertIn("Profile generic", self.auto("--profile","generic"))
         self.stub("claude","srun","sbatch")

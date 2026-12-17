@@ -25,6 +25,8 @@ class Release(unittest.TestCase):
             ("notes.md", b"unlisted", False),
             ("portal/src/index.html", b"external", True),
             ("bin/lab-portal-sync", b"external", True),
+            ("bin/lab-node", b"host", True),
+            ("bin/lab-migrate", b"host", True),
             ("skills/lab-site/SKILL.md", b"optional", True),
             (".antigravity/config.json", b"{}", True),
             (".pi-release.json", b"{}", True),

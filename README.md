@@ -4,6 +4,10 @@ PI-simulator is a toolkit for coordinating research agents on a Linux workstatio
 Codex and Claude Code sessions can exchange messages, hand off tasks and link findings to experiments.
 Describe the work in plain language and review progress in a terminal or browser.
 
+**Local mode is the default.** Work on your current machine, including an HPC login node where permitted.
+The release can display your Slurm queue. Managed compute hosts and automatic rotation are experimental
+and excluded from the distribution.
+
 ## Architecture
 
 ![Codex and Claude Code use the lab CLI. The CLI and local portals share the files and SQLite databases in the lab directory.](docs/architecture.svg)
@@ -17,13 +21,12 @@ On a cluster, all participating nodes need the same directory path and reliable 
 - **Linux** with Bash, `flock` and Python 3.9+ with `curses` and SQLite FTS5.
 - **Agent support** requires Codex CLI, Claude Code or both on `PATH`.
   Antigravity supports [skill installation only](docs/AGENT-SETUP.md#future-antigravity-integration).
-- The optional **Slurm profile** requires `sbatch`, `squeue` and `srun`.
-  The generic profile runs without a scheduler.
+- **Optional Slurm queue** uses `squeue` when available. Both profiles run locally.
 
 ## Quick install
 
 The installer sets up the `lab` command and [agent skills](docs/AGENT-SETUP.md#what-gets-installed).
-Your agents can then handle registration and most lab operations. You’ll usually type commands only to enter a node or open a portal.
+Your agents handle registration and most lab operations. You’ll usually type commands only to open a portal.
 
 **Install once per account.** [Verify and extract the release](docs/AGENT-SETUP.md#verify-the-release).
 Open an agent in `PI-simulator/` and ask it to **install PI-simulator and verify the setup**.
@@ -46,7 +49,7 @@ and run the relevant lab commands as you work. For examples and flags, see the
 
 ![From the terminal or a remote session, ask what is due in the next seven days. The agent checks the lab calendar and reports deadlines and owners.](docs/daily-use.svg)
 
-Use `lab node enter` with a [running Slurm host](docs/compute-node-mode.md). Skip this step on a workstation.
+Open your project on the machine where your agents run.
 Open `lab portal` in a terminal or `lab portal --browser` inside a [virtual desktop](docs/browser.md).
 After you confirm **Open**, the browser server runs in the background and the shell prompt returns.
 For direct remote chat, enable Remote Control separately for each session and keep it running on the host.
@@ -61,6 +64,12 @@ For direct remote chat, enable Remote Control separately for each session and ke
 | [Supply rack](docs/terminal.md#stock-and-purchases) | Track stock by lot and location, plan orders and record deliveries. |
 | Local portals | Review jobs, agents and pending decisions with [`lab portal`](docs/terminal.md) over SSH or [`lab portal --browser`](docs/browser.md) on a virtual desktop. |
 
+## Upgrades and removal
+
+Ask your agent to [upgrade or uninstall PI-simulator](docs/AGENT-SETUP.md#upgrade-or-uninstall).
+From a verified newer release, run `./install.sh --upgrade` to update the software while retaining your lab.
+Use `lab uninstall` to preview removal and `lab uninstall --yes` to apply it. Your lab directory stays in place.
+
 ## Safety and limitations
 
 - **Access.** Install a separate lab per researcher. Sessions under one account share filesystem permissions.
@@ -70,8 +79,8 @@ For direct remote chat, enable Remote Control separately for each session and ke
   Check data handling policies before using sensitive records. The optional `lab-site` publishing kit ships separately.
 - **Backups.** [Back up the lab directory](docs/AGENT-SETUP.md#configuration-and-backups)
   and any datasets stored elsewhere. The installer does not migrate existing labs.
-- **Cluster use.** Installation submits no jobs. [Slurm host rotation](docs/compute-node-mode.md)
-  is experimental. Verify [message delivery](docs/multi-cli.md#verify-both-directions) and supervise the first handoff.
+- **Cluster use.** Keep sessions sharing a Codex home on one machine at a time.
+  Installation submits no jobs. [Verify message delivery](docs/multi-cli.md#verify-both-directions) before relying on it.
 
 ## License
 

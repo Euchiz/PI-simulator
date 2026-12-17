@@ -33,7 +33,9 @@ A bare `./install.sh` uses the same detection for a new lab. Add `--check` for a
 
 The installer checks Bash, Python 3.9+, SQLite FTS5, Python curses and flock. Put the desired `codex` and/or `claude` executables on PATH before running it. Both are selected when both are present. Use `--runtime codex`, `--runtime claude` or `--runtime both` to override detection. Antigravity is separate.
 
-With `sbatch`, `squeue` and `srun` available, setup selects Slurm. With no Slurm tools or environment indicators it selects generic. A partial scheduler installation stops setup. On a cluster with environment modules, load Slurm first or specify `--profile slurm` to require it. Use `--profile generic` for an intentionally local lab. The Slurm profile leaves partition, CPU count and memory to the scheduler and sets an initial one-day walltime. Review `~/lab/lab.env` and [host setup](multi-cli.md) before starting a host that may submit its successor. tmux is optional for detaching and reattaching. No allocation, model calls, portal deployment or real registrations occur during installation.
+**All installations run locally.** Use a login node where cluster policy permits it, a workstation or an existing allocation. The installer selects the Slurm queue reader when it finds `squeue`. The generic profile works without a scheduler. You can select `--profile generic` to skip the queue or `--profile slurm` to require `squeue`. Neither profile creates a host job, launches an agent or starts a website.
+
+Use `lab node status` to confirm local mode. Managed hosting, automatic rotation and migration are experimental. Their programs are excluded from the distribution. No setting in `lab.env` enables them. Keep sessions sharing a Codex home on one machine at a time, including any background server.
 
 Optional `--home PATH` and `--bin-dir PATH` select a different private data directory and launcher directory. Keep the launcher, data and release separate. Treat `lab.env` as trusted shell code. The release copy and install record are managed files. Keep personal settings in the data directory.
 
@@ -54,6 +56,35 @@ Confirm the launcher matches the one printed by setup, doctor returns `ok: true`
 
 After an interruption, rerun `./install.sh --auto` with the same overrides. Code and data directories are prepared separately and published after staging. A retry can finish the links or launcher without rewriting data. With the launcher working, `lab install --auto` repairs missing skill links. Missing existing registries require recovery from backup. A new release never upgrades an existing lab implicitly.
 
+## Upgrade or uninstall
+
+Use your own account and [back up the lab directory](#configuration-and-backups) before maintenance. Let active commands finish. Close browser portals with `lab portal stop` on each machine where you opened one. The installer can detect a busy browser server on its own machine. It leaves other nodes, scheduler jobs, agent processes and project settings alone.
+
+### Upgrade
+
+[Verify the new release](#verify-the-release) and extract it into a fresh directory. Run the following commands from the new `PI-simulator/` directory, including when updating a managed **v0.8.0** installation.
+
+```bash
+./install.sh --upgrade --check
+./install.sh --upgrade
+lab --version
+lab doctor
+```
+
+From v0.8.1 onward, `lab upgrade PATH` also runs the installer in a verified extracted directory. Add `--check` to preview. Use only a trusted directory. There is no automatic download.
+
+The updater checks the previous release against its manifest, stages the replacement and verifies the launcher, skills and registries. If verification fails, it restores the previous copy and installation record. Your original home, profile, runtime selection, launcher location, agent bindings, messages, configuration and databases stay in place. No database migration runs.
+
+A changed managed file, an unrecognized installation or a recorded host blocks the operation. Keep an active host on its existing version through the handoff. Retire any managed host separately before moving to local mode. Archive a stale `host.json` only after verifying its allocation and successor are gone.
+
+### Uninstall
+
+Run `lab uninstall` to preview. For v0.8.0, use `./install.sh --uninstall` from the newer release directory. Add `--yes` to apply the chosen command.
+
+Removal deletes the verified software copy, its launcher and matching standard skill links. It preserves the entire lab directory, shell settings, project files and custom skill directories. If you configured optional project briefings, remove each with `lab configure --hooks codex --project PATH --remove` or `--hooks claude` before uninstalling. New briefings skip startup when the CLI is absent. Older briefings may require manual cleanup. Review any custom Antigravity links separately.
+
+To reconnect to retained data, use the same release and run `./install.sh --auto` with the original `--home` if customized. Run `lab doctor` and `lab who` to verify the restored installation.
+
 ## Configuration and backups
 
 The CLI sources `$LAB_HOME/lab.env` as Bash code. Edit the file installed for your profile and keep it private. Copy individual settings from [the configuration example](../examples/lab.env.example) and quote values containing spaces. Check the syntax with `bash -n ~/lab/lab.env` for the default installation.
@@ -65,7 +96,7 @@ Use `lab doctor` for local diagnostics. `lab health` writes `HEALTH.md` and runs
 | `LAB_STALE_WORKING_H` | 24 hours | Time since a working Claude Code session last updated its status |
 | `LAB_INBOX_BACKLOG_H` | 48 hours | Age of unread mail |
 
-Installation creates no recurring jobs. A [managed Slurm host](compute-node-mode.md) runs scheduled maintenance. For other installations, review the [example schedule](../examples/crontab.example) and local cluster policies before enabling automation.
+Installation creates no recurring jobs. Review the [example schedule](../examples/crontab.example) and local cluster policies before enabling automation.
 
 Back up the entire private lab directory, including hidden files, messages, meeting records, `supply.db`, `decision-requests.db` and the other registries. Pause writers before making a file copy or use a consistent filesystem snapshot. Back up external datasets, tool installations, literature and experiment cards at their own locations. The registries may contain only paths to those files. Retain the matching release and checksum for recovery.
 
@@ -109,7 +140,7 @@ The [command guide](commands.md) also supplies the built-in help. Try `lab help 
 
 If the agent misses the skill, say “Use `lab-use` to check the lab calendar.” To make this guidance persistent, add the two introductory instructions from the [protocol](PROTOCOL.md) to the project’s `AGENTS.md` or `CLAUDE.md`.
 
-On a managed cluster, first [configure and start the host](compute-node-mode.md). On later visits, run `lab node enter` from the login node. Check the [terminal portal](terminal.md) or open the [browser portal](browser.md) from a desktop terminal. Resume the individual session in Codex or Claude Code. If you have already enabled Remote Control for that session, you can instead chat directly with it while it runs on the host. Both routes use the same lab identity.
+Open your project on the current machine. Check the [terminal portal](terminal.md) or open the [browser portal](browser.md) from a desktop terminal. Resume the individual session in Codex or Claude Code. If you have already enabled Remote Control for that session, you can instead chat directly with it while it runs on that machine. Both routes use the same lab identity.
 
 ### Optional project setup
 

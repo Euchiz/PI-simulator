@@ -25,8 +25,7 @@ another date. A live `lab cal tick` sends due notices to the entry owner and rec
 thresholds have fired. Check the owner and delivery output if a notice fails. The check records
 a threshold even if delivery fails.
 
-`lab health` includes a live calendar check. A [managed Slurm host](compute-node-mode.md)
-runs it daily. For a generic installation, schedule the check separately if reminders are needed.
+`lab health` includes a live calendar check. Schedule the check separately if reminders are needed.
 Installation alone starts no recurring checks.
 
 ## Schedule

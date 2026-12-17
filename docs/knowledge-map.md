@@ -80,7 +80,7 @@ lab claim link-card <id> <path>   # attach (or backfill) a card
 lab claim review --no-card        # results still owing one
 ```
 
-`lab know maint` checks card paths and reports missing files. It also imports candidate claims from lab records and rebuilds the map. The managed Slurm host schedules this maintenance daily.
+`lab know maint` checks card paths and reports missing files. It also imports candidate claims from lab records and rebuilds the map. Schedule it separately if daily maintenance is needed.
 
 ## The visualizer
 

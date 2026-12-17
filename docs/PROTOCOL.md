@@ -37,8 +37,7 @@ for the lab, a sender outside Claude can wake a Remote Control session through t
 
 **When you receive a lab mail nudge, run `lab read --notice`.** The mailbox carries the sender, subject and body.
 An accepted wake tells you the runtime accepted the nudge. Use `lab inbox <name>` to check unread mail
-and `lab wake <name>` to retry an unread inbox. In Slurm host mode the host dispatches Codex wake-ups
-from the shared inbox. Mail remains available after reconnection.
+and `lab wake <name>` to retry an unread inbox. Local mode sends wake-ups from the current machine. Mail remains available after reconnection.
 
 ## Meetings
 
